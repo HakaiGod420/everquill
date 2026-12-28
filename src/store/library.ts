@@ -16,7 +16,7 @@ import {
   type StatsKind,
 } from '../lib/stats';
 import { errorMessage, isAbortError, truncate, uid } from '../lib/util';
-import { effectiveInnerSelves, generateInner, rollInnerAppearance, stateBeforeMessage } from '../lib/innerself';
+import { effectiveInnerSelves, generateInner, innerPassHasActivity, rollInnerAppearance, stateBeforeMessage } from '../lib/innerself';
 import { generateThoughts, thoughtsInputFrom, worldSettingForThoughts } from '../lib/thoughts';
 import { powersForThoughts } from '../lib/powers';
 import type { InnerSelfMessageData, InnerSelfState } from '../types';
@@ -393,21 +393,48 @@ async function finalizeInner(
     const char = useLibrary.getState().cards.find((c) => c.id === charId);
     if (!cfg?.enabled || !char) throw new Error('inner selves off');
     const defs = effectiveInnerSelves(char);
-    const data = await generateInner(
-      settings,
-      {
-        charName: char.name,
-        charSummary: [char.description, char.personality].filter(Boolean).join(' ').slice(0, 600),
-        defs,
-        prior: opts.prior,
-        originalReply: opts.reply,
-        history: opts.historyText,
-        powers: powersForThoughts(settings.extensions.powers),
-        userName: settings.userName.trim() || 'Traveler',
-        cfg,
-      },
-      controller.signal,
-    );
+    const baseInput = {
+      charName: char.name,
+      charSummary: [char.description, char.personality].filter(Boolean).join(' ').slice(0, 600),
+      defs,
+      prior: opts.prior,
+      originalReply: opts.reply,
+      history: opts.historyText,
+      powers: powersForThoughts(settings.extensions.powers),
+      userName: settings.userName.trim() || 'Traveler',
+      cfg,
+    };
+
+    // Silent retries: a rewrite that comes back identical to the stage-1 reply or without any
+    // {{inner:Name}} markup is not accepted — ask again (up to 3 attempts in total) with a correction
+    // note explaining what was missing.
+    let data: InnerSelfMessageData | null = null;
+    let lastReason = '';
+    for (let attempt = 1; attempt <= 3 && !data; attempt++) {
+      if (controller.signal.aborted) throw new Error('aborted');
+      try {
+        const out = await generateInner(
+          settings,
+          {
+            ...baseInput,
+            retryNote:
+              attempt > 1
+                ? `RETRY NOTE (attempt ${attempt} of 3) — the previous answer was rejected: ${lastReason || 'it had no inner-self content'}. Fix it: return ONLY a JSON object whose "reply" is the full rewritten reply with at least one {{inner:Name}}...{{/inner}} segment woven mid-paragraph (use a display name from INNER SELVES above) and {{mind}}...{{/mind}} for {{char}}'s silent answer, plus "selves" with at least one entry with presence "speak" or "act" and non-empty actions/speech. Never return the stage-1 reply unchanged.`
+                : undefined,
+          },
+          controller.signal,
+        );
+        if (innerPassHasActivity(out, opts.reply)) {
+          data = out;
+        } else {
+          lastReason = 'the reply had no {{inner:Name}}...{{/inner}} segment and no inner posts (it was the stage-1 text, unchanged)';
+        }
+      } catch (e) {
+        if (controller.signal.aborted) throw e;
+        lastReason = e instanceof Error ? e.message : 'the request failed';
+      }
+    }
+    if (!data) throw new Error(lastReason || 'inner pass failed after 3 attempts');
     attachInner(chatId, msgId, data);
   } catch {
     setMessage(chatId, msgId, (m) => (m.revealing ? { ...m, revealing: false } : m));

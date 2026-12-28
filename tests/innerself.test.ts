@@ -5,6 +5,7 @@ import {
   DEFAULT_INNER_SELF_CONFIG,
   LEGACY_INNER_PROMPTS,
   hasInnerMarkup,
+  innerPassHasActivity,
   isLegacyInnerPrompt,
   buildInnerMessages,
   currentInner,
@@ -564,5 +565,54 @@ describe('inner selves — global goal, extra info, and guaranteed visible activ
       'She sets the lantern down without a word.',
     );
     expect(changed.reply).toBeUndefined(); // edit without any inner-self content is not applied
+  });
+});
+
+describe('inner selves — capabilities, retry validation & retry note', () => {
+  const input = (over: Record<string, unknown> = {}) => ({
+    charName: 'Mirelle',
+    userName: 'Hakai',
+    defs: [def()],
+    prior: {},
+    originalReply: 'She sets the lantern down.',
+    history: 'Hakai: You came back.',
+    cfg: DEFAULT_INNER_SELF_CONFIG,
+    ...over,
+  });
+
+  it('allows changing clothes/form, acting and conjuring imaginary things; extra info is authoritative', () => {
+    const [sys] = buildInnerMessages(input({ cfg: { ...DEFAULT_INNER_SELF_CONFIG, extra: 'Vesper wears a red dress and conjures a wolf.' } }));
+    expect(sys.content).toContain('FORM, CLOTHES & IMAGINARY THINGS (allowed for every inner self)');
+    expect(sys.content).toContain('change its outfit or look between beats');
+    expect(sys.content).toContain('conjure imaginary things');
+    expect(sys.content).toContain('invisible and inaudible to {{user}}');
+    expect(sys.content).toContain('Whatever the ADDITIONAL INFO or GLOBAL GOAL says about the inner self');
+    expect(sys.content).toContain('Vesper wears a red dress and conjures a wolf.');
+  });
+
+  it('appends a retry note only when provided', () => {
+    const [plain] = buildInnerMessages(input());
+    expect(plain.content).not.toContain('RETRY NOTE');
+    const [retry] = buildInnerMessages(input({ retryNote: 'RETRY NOTE (attempt 2 of 3) — the previous answer was rejected: no markup.' }));
+    expect(retry.content).toContain('RETRY NOTE (attempt 2 of 3)');
+    expect(retry.content).toContain('no markup');
+    // the note is placed after the capability rules and before the frequency block
+    expect(retry.content.indexOf('RETRY NOTE')).toBeGreaterThan(retry.content.indexOf('FORM, CLOTHES'));
+    expect(retry.content.indexOf('RETRY NOTE')).toBeLessThan(retry.content.indexOf('FREQUENCY:'));
+  });
+
+  it('innerPassHasActivity accepts only results with visible inner content', () => {
+    const defs = [def({ id: 'in1', name: 'Vesper' })];
+    const original = 'She sets the lantern down.';
+    const good = parseInnerReply(JSON.stringify({ reply: 'She sets it down. {{inner:Vesper}}Look at him.{{/inner}}', selves: [] }), defs, {}, { takeover: false }, original);
+    expect(innerPassHasActivity(good, original)).toBe(true);
+    // posts only (reply missing) still count — they get appended to the reply
+    const postsOnly = parseInnerReply(JSON.stringify({ selves: [{ id: 'in1', presence: 'act', actions: 'She leans close.' }] }), defs, {}, { takeover: false }, original);
+    expect(innerPassHasActivity(postsOnly, original)).toBe(true);
+    // nothing visible → rejected
+    expect(innerPassHasActivity({ posts: [], state: {} }, original)).toBe(false);
+    expect(innerPassHasActivity({ reply: original, posts: [], state: {} }, original)).toBe(false);
+    expect(innerPassHasActivity({ reply: 'She sets it down, slower.', posts: [], state: {} }, original)).toBe(false);
+    expect(innerPassHasActivity(null, original)).toBe(false);
   });
 });

@@ -224,6 +224,8 @@ export interface InnerGenInput {
   history: string;
   /** Active high-priority power rules — they can shape what {{char}} and the inner selves do. */
   powers?: string;
+  /** Correction appended on a silent retry after the previous attempt had no visible inner-self activity. */
+  retryNote?: string;
   userName: string;
   cfg: InnerSelfConfig;
 }
@@ -277,12 +279,19 @@ export function buildInnerMessages(input: InnerGenInput): PromptMessage[] {
       : []),
     ...(extraInfo
       ? [
-          'ADDITIONAL INFO about the inner selves (always true — e.g. secret feelings):',
+          'ADDITIONAL INFO about the inner selves (always true — e.g. secret feelings, appearance, things they create or do):',
           macro(extraInfo),
-          'Weave its effects into what the inner selves feel, want, say and do — show it through their voice and behaviour, never as a stated mechanic.',
+          'Weave its effects into what the inner selves feel, want, say and do — show it through their voice and behaviour, never as a stated mechanic. If it describes a change of clothes, a new form, an act or an imaginary thing, treat it as authoritative and let them do exactly that.',
           '',
         ]
       : []),
+    'FORM, CLOTHES & IMAGINARY THINGS (allowed for every inner self)',
+    '- An inner self is not frozen in one shape: it may change its outfit or look between beats (record the new look in "outfit"), move freely ("location"), touch, take, rearrange or break things in the hidden space beside {{char}}.',
+    '- An inner self may conjure imaginary things — people, creatures, copies of itself, objects, rooms, doors, weather — in the private space it shares with {{char}}. They are real to {{char}}\'s senses ({{char}} sees, hears and feels them), invisible and inaudible to {{user}} and everyone outside; other inner selves can see and use them too.',
+    '- Imaginary things and its own form can change or vanish whenever the inner self wills it. Describe them with the same {{inner:Name}}...{{/inner}} markup as its other actions and speech — do not treat them as impossible or "just in its head" from the character\'s point of view.',
+    '- Whatever the ADDITIONAL INFO or GLOBAL GOAL says about the inner self\'s clothes, body, actions or creations overrides any default here — follow it.',
+    '',
+    ...(input.retryNote?.trim() ? ['', input.retryNote.trim()] : []),
     'FREQUENCY: ' +
       (cfg.frequency === 'rare'
         ? 'rare — this pass only runs on selected replies; whenever it runs, give it at least one inner-self beat (still favour the higher-frequency selves).'
@@ -327,6 +336,21 @@ export function hasInnerMarkup(text: string): boolean {
 }
 
 export type InnerRewriteResult = InnerSelfMessageData;
+
+/**
+ * True when an inner-pass result would visibly change the reply: the rewritten reply carries at
+ * least one {{inner:Name}} segment (or the pass produced inner posts that get woven in). A result
+ * with neither is treated as a failed attempt and retried.
+ */
+export function innerPassHasActivity(data: InnerSelfMessageData | null | undefined, originalReply?: string): boolean {
+  if (!data) return false;
+  const reply = (data.reply ?? '').trim();
+  const original = (originalReply ?? '').trim();
+  if (reply && hasInnerMarkup(reply)) return true;
+  if ((data.posts ?? []).length > 0) return true;
+  if (reply && original && reply === original) return false; // same text, nothing added
+  return false;
+}
 
 /**
  * Parses the inner pass's JSON: the rewritten reply, per-self state updates and summary posts.
