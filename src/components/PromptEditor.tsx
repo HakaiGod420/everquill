@@ -1,8 +1,10 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { ArrowDown, ArrowUp, Check, ChevronDown, Copy, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, ChevronDown, Copy, Loader2, Plus, RotateCcw, Sparkles, Trash2, X } from 'lucide-react';
 import type { InjectRole, Preset } from '../types';
 import { blankPreset, freshBlock, getPreset, normalizeBlock } from '../lib/presets';
-import { cx } from '../lib/util';
+import { generatePreset, type PresetGenMode } from '../lib/presetgen';
+import { resolveTarget } from '../lib/llm';
+import { cx, errorMessage } from '../lib/util';
 import { useSettings } from '../store/settings';
 import { useUi } from '../store/ui';
 import { Button, Field, NumInput, Segmented, Toggle, inputCls, selectCls, textareaCls } from './ui';
@@ -82,6 +84,12 @@ export function PromptTab() {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [open, setOpen] = useState<Set<SectionId>>(new Set<SectionId>(['blocks']));
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [aiOpen, setAiOpen] = useState(false);
+  const [aiMode, setAiMode] = useState<PresetGenMode>('split');
+  const [aiText, setAiText] = useState('');
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiErr, setAiErr] = useState<string | null>(null);
+  const aiTarget = resolveTarget(s);
 
   // Switching presets: collapse editors so the list reads cleanly from the top.
   useEffect(() => {
@@ -153,6 +161,27 @@ export function PromptTab() {
     toast('Preset deleted.', 'info');
   };
 
+  const runAi = async () => {
+    if (aiBusy || !aiText.trim()) return;
+    setAiBusy(true);
+    setAiErr(null);
+    try {
+      // starts from the selected preset: its system prompt, always-on blocks and settings stay in place
+      const made = await generatePreset(s, aiMode, aiText, preset);
+      s.addPreset(made);
+      s.selectPreset(made.id);
+      setAiText('');
+      setAiOpen(false);
+      setOpen(new Set<SectionId>(['blocks', 'system']));
+      const added = made.blocks.length - preset.blocks.length;
+      toast(`Preset “${made.name}” created with ${added} new rule${added === 1 ? '' : 's'} — selected now.`, 'ok');
+    } catch (err) {
+      setAiErr(errorMessage(err));
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
   const note = preset.authorNote;
   const jail = preset.jailbreak;
   const blocks = preset.blocks.map(normalizeBlock);
@@ -207,6 +236,9 @@ export function PromptTab() {
           <Button variant="soft" size="sm" onClick={duplicate}>
             <Copy size={14} /> Duplicate
           </Button>
+          <Button variant="soft" size="sm" onClick={() => setAiOpen((v) => !v)} title="Build a new preset with AI">
+            <Sparkles size={14} /> Build with AI
+          </Button>
           {s.presets.length > 1 &&
             (confirmDelete ? (
               <span className="inline-flex items-center gap-1 rounded-xl border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-[11px] text-rose-200">
@@ -234,6 +266,70 @@ export function PromptTab() {
             Built-in preset — edits save automatically. Duplicate it for a separate variant, or reset it with Data →
             Restore default presets.
           </p>
+        )}
+
+        {aiOpen && (
+          <div className="anim-rise mt-3 space-y-3 rounded-2xl border border-white/10 bg-white/[0.035] p-3">
+            <div className="flex items-start gap-2">
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-medium text-zinc-100">Build a new preset with AI</div>
+                <p className="mt-0.5 text-[11px] leading-relaxed text-zinc-500">
+                  Creates a new custom preset that starts from <span className="text-zinc-300">{preset.name}</span> — its
+                  system prompt and always-on blocks stay, the AI rules are added as blocks you can edit.
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close AI preset builder"
+                onClick={() => setAiOpen(false)}
+                className="tap-highlight grid h-8 w-8 shrink-0 place-items-center rounded-lg text-zinc-400 hover:bg-white/10 hover:text-white"
+              >
+                <X size={15} />
+              </button>
+            </div>
+            <Segmented
+              value={aiMode}
+              onChange={(v) => {
+                setAiMode(v);
+                setAiErr(null);
+              }}
+              options={[
+                { value: 'split', label: 'Split my text' },
+                { value: 'instruction', label: 'From instruction' },
+              ]}
+            />
+            <textarea
+              aria-label="AI preset input"
+              className={`${textareaCls} text-[12.5px] leading-relaxed`}
+              rows={aiMode === 'split' ? 9 : 4}
+              value={aiText}
+              placeholder={
+                aiMode === 'split'
+                  ? 'Paste a big block of rules (e.g. a SillyTavern system prompt). It is split into separate prompt blocks, wording kept almost verbatim and priority order preserved.'
+                  : 'Describe the preset you want, e.g. “slow-burn romance, heavy on teasing dialogue, short replies, never speaks for me, dark fantasy tone”.'
+              }
+              onChange={(e) => setAiText(e.target.value)}
+            />
+            <p className="text-[11px] leading-relaxed text-zinc-500">
+              {aiMode === 'split'
+                ? 'Split mode barely rewrites: blocks follow the original wording, one topic per block, most important rules first.'
+                : 'Instruction mode writes new rules and blocks for you, based on the selected preset.'}{' '}
+              Uses {aiTarget.connectionName}
+              {aiTarget.model ? ` · ${aiTarget.model}` : ' · no model set'}.
+            </p>
+            {aiErr && (
+              <p className="rounded-xl border border-rose-400/25 bg-rose-500/10 px-3 py-2 text-[11.5px] leading-relaxed text-rose-200">
+                {aiErr}
+              </p>
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="primary" size="sm" onClick={() => void runAi()} disabled={aiBusy || !aiText.trim()}>
+                {aiBusy ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}{' '}
+                {aiBusy ? 'Generating…' : aiMode === 'split' ? 'Split into preset' : 'Generate preset'}
+              </Button>
+              <span className="text-[11px] text-zinc-500">New preset is selected automatically.</span>
+            </div>
+          </div>
         )}
       </div>
 

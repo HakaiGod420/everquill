@@ -63,10 +63,23 @@ export function buildPrompt(input: BuildPromptInput): BuiltPrompt {
   const sub = (s: string | undefined) => applyMacros(s ?? '', ctx);
 
   /* ---------- world info ---------- */
-  const loreEntries = preset.lorebook ? char.lorebook.entries : [];
-  const scan = scanLorebook(loreEntries, loreCorpus(history, char.lorebook.scanDepth), {
-    recursive: char.lorebook.recursive,
-    tokenBudget: char.lorebook.tokenBudget,
+  // Active worlds (Settings → Worlds) are standalone worldbooks: constant entries always go in, keyword entries
+  // fire when a key appears in recent chat. They are scanned together with the character's own lorebook.
+  const activeWorlds = (settings.worlds ?? []).filter(
+    (w) => (settings.activeWorldIds ?? []).includes(w.id) && Array.isArray(w.entries) && w.entries.length > 0,
+  );
+  const worldEntries = activeWorlds.flatMap((w) => w.entries.map((e) => ({ ...e, insertionOrder: e.insertionOrder })));
+  const loreEntries = [...worldEntries, ...(preset.lorebook ? char.lorebook.entries : [])];
+  const loreScanDepth = Math.max(
+    char.lorebook.scanDepth || 4,
+    ...activeWorlds.map((w) => (Number.isFinite(w.scanDepth) && w.scanDepth > 0 ? w.scanDepth : 4)),
+  );
+  const scan = scanLorebook(loreEntries, loreCorpus(history, loreScanDepth), {
+    recursive: char.lorebook.recursive || activeWorlds.some((w) => w.recursive),
+    tokenBudget: Math.max(
+      char.lorebook.tokenBudget || 0,
+      ...activeWorlds.map((w) => (Number.isFinite(w.tokenBudget) ? w.tokenBudget : 0)),
+    ),
   });
 
   /* ---------- system prompt ---------- */

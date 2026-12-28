@@ -124,6 +124,8 @@ export function settingsData(s: Settings): Settings {
     userAvatar: s.userAvatar,
     presetId: s.presetId,
     presets: s.presets,
+    worlds: s.worlds ?? [],
+    activeWorldIds: s.activeWorldIds ?? [],
     extensions: s.extensions,
     enterToSend: s.enterToSend,
     autoScroll: s.autoScroll,
@@ -205,6 +207,12 @@ export function mergePersistedSettings(current: Settings, p: Partial<Settings> &
         : (current.minWords ?? 0),
     // saved built-in presets pick up new default blocks (rev bump) without losing user edits
     presets: refreshBuiltinPresets(p.presets, current.presets),
+    worlds: Array.isArray(p.worlds)
+      ? p.worlds.filter((w) => !!w && typeof w.id === 'string').map((w) => ({ ...w, entries: Array.isArray(w.entries) ? w.entries : [] }))
+      : (current.worlds ?? []),
+    activeWorldIds: Array.isArray(p.activeWorldIds)
+      ? p.activeWorldIds.filter((id): id is string => typeof id === 'string')
+      : (current.activeWorldIds ?? []),
   };
 }
 

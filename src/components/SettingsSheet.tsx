@@ -4,6 +4,7 @@ import {
   Database,
   Download,
   FileUp,
+  Globe,
   Loader2,
   Palette,
   Puzzle,
@@ -26,6 +27,7 @@ import { useUi, type SettingsTab } from '../store/ui';
 import { ConnectionTab } from './ConnectionTab';
 import { ExtensionsTab } from './ExtensionsTab';
 import { PromptTab } from './PromptEditor';
+import { WorldsTab } from './WorldsTab';
 import {
   Avatar,
   Badge,
@@ -919,6 +921,7 @@ const TABS: { id: SettingsTab; label: string; icon: typeof Cpu }[] = [
   { id: 'connection', label: 'Connection', icon: Cpu },
   { id: 'generation', label: 'Generation', icon: SlidersHorizontal },
   { id: 'prompt', label: 'Prompt & rules', icon: ScrollText },
+  { id: 'worlds', label: 'Worlds', icon: Globe },
   { id: 'extensions', label: 'Extensions', icon: Puzzle },
   { id: 'persona', label: 'Persona', icon: UserRound },
   { id: 'appearance', label: 'Appearance', icon: Palette },
@@ -933,6 +936,8 @@ function TabBody({ tab }: { tab: SettingsTab }): ReactNode {
       return <GenerationTab />;
     case 'prompt':
       return <PromptTab />;
+    case 'worlds':
+      return <WorldsTab />;
     case 'extensions':
       return <ExtensionsTab />;
     case 'persona':

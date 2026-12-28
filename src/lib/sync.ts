@@ -48,6 +48,8 @@ const SETTINGS_KEYS: (keyof Settings)[] = [
   'userAvatar',
   'presetId',
   'presets',
+  'worlds',
+  'activeWorldIds',
   'extensions',
   'enterToSend',
   'autoScroll',

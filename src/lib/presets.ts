@@ -415,6 +415,8 @@ export const DEFAULT_SETTINGS: Settings = {
   userAvatar: '',
   presetId: 'immersive',
   presets: builtinPresets(),
+  worlds: [],
+  activeWorldIds: [],
   extensions: {
     summarize: { ...DEFAULT_SUMMARIZE },
     formatting: { ...DEFAULT_FORMAT_FIX },

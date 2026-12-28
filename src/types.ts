@@ -277,6 +277,23 @@ export interface TaskRoutes {
   tracker?: TaskRoute;
 }
 
+/**
+ * A standalone world / worldbook: world facts and rules that can be switched on across characters.
+ * Entries reuse the lorebook entry shape — constant entries are always injected, keyword entries fire
+ * when one of their keys appears in recent chat.
+ */
+export interface World {
+  id: string;
+  name: string;
+  description: string;
+  entries: LoreEntry[];
+  scanDepth: number;
+  tokenBudget: number;
+  recursive: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface Settings {
   /** API endpoints. The active one drives chat; task routes can borrow another (e.g. a cheap summarizer). */
   connections: Connection[];
@@ -301,6 +318,10 @@ export interface Settings {
   userAvatar: string;
   presetId: string;
   presets: Preset[];
+  /** Standalone worldbooks (world rules/facts), editable in Settings → Worlds. */
+  worlds: World[];
+  /** Ids of worlds that are switched on for every chat. */
+  activeWorldIds: string[];
   /** Optional add-ons — everything off by default. */
   extensions: ExtensionsConfig;
   enterToSend: boolean;

@@ -5,6 +5,7 @@ export type SettingsTab =
   | 'connection'
   | 'generation'
   | 'prompt'
+  | 'worlds'
   | 'extensions'
   | 'persona'
   | 'appearance'
