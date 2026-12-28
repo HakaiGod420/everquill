@@ -1,4 +1,5 @@
-import type { Character, DepthPrompt, InjectRole, LoreEntry, Lorebook } from '../types';
+import type { Character, DepthPrompt, InnerSelfDef, InjectRole, LoreEntry, Lorebook } from '../types';
+import { INNER_COLORS, DEFAULT_INNER_RULES } from './innerself';
 import { embedCardPng, extractPngCard, isPng } from './png';
 import { bytesToDataUrl, num, uid } from './util';
 
@@ -144,6 +145,32 @@ function normalizeLorebook(raw: unknown): Lorebook {
  * Accepts any SillyTavern-flavoured card object (V1 TavernAI, V1 "chara", V2, V3, or an
  * already-normalized object) and returns a complete Character.
  */
+/** Keeps a card's own inner-selves list when a saved/imported card is normalised. */
+export function normalizeInners(raw: unknown): InnerSelfDef[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: InnerSelfDef[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const o = item as Record<string, unknown>;
+    const name = str(o.name).trim();
+    if (!name) continue;
+    const freq = Number(o.frequency);
+    out.push({
+      id: str(o.id) || uid('inner'),
+      character: str(o.character).trim(),
+      name: name.slice(0, 80),
+      role: str(o.role),
+      goal: str(o.goal),
+      appearance: str(o.appearance),
+      color: /^#[0-9a-fA-F]{3,8}$/.test(str(o.color)) ? str(o.color) : INNER_COLORS[out.length % INNER_COLORS.length],
+      rules: str(o.rules) || DEFAULT_INNER_RULES,
+      frequency: Number.isFinite(freq) ? Math.max(0, Math.min(10, Math.round(freq))) : 6,
+      enabled: o.enabled !== false,
+    });
+  }
+  return out;
+}
+
 export function normalizeCard(raw: unknown, source: Character['source'] = 'json', avatar?: string): Character {
   const obj = (raw && typeof raw === 'object' ? raw : {}) as Record<string, any>;
   let data: Record<string, any> = obj;
@@ -200,6 +227,7 @@ export function normalizeCard(raw: unknown, source: Character['source'] = 'json'
     talkativeness: talk === undefined ? '0.5' : String(talk),
     fav: favRaw === true || favRaw === 'true' || favRaw === 1,
     lorebook: normalizeLorebook(data.character_book ?? data.world_info ?? data.lorebook),
+    inners: normalizeInners(data.inners),
     depthPrompt,
     source,
     spec: spec || (data.first_mes !== undefined ? 'v1' : 'everquill'),

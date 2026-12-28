@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
-import { BookmarkPlus, BookOpen, Brain, Check, ChevronLeft, ChevronRight, Copy, Pencil, Play, RefreshCw, Trash2, X } from 'lucide-react';
-import type { Character, ChatMessage, ThemeSettings } from '../types';
+import { BookmarkPlus, BookOpen, Brain, Check, ChevronLeft, ChevronRight, Copy, Eye, Ghost, MessageCircle, Pencil, Play, RefreshCw, Sparkles, Trash2, Wind, X } from 'lucide-react';
+import type { Character, ChatMessage, InnerSelfPost, ThemeSettings } from '../types';
 import { renderMessageHtml } from '../lib/markdown';
 import { cx, formatTime } from '../lib/util';
 import { useLibrary } from '../store/library';
@@ -44,6 +44,62 @@ function ActionBtn({
   );
 }
 
+
+const INNER_PRESENCE: Record<InnerSelfPost['presence'], { label: string; Icon: typeof Ghost }> = {
+  speak: { label: 'telepathic', Icon: MessageCircle },
+  act: { label: 'acts', Icon: Sparkles },
+  watch: { label: 'watches', Icon: Eye },
+  wander: { label: 'wanders off', Icon: Wind },
+};
+
+/** One inner-self beat: a colored bubble under the reply, no popup. */
+function InnerBubble({ post }: { post: InnerSelfPost }) {
+  const color = post.color || '#c084fc';
+  const meta = INNER_PRESENCE[post.presence] ?? INNER_PRESENCE.act;
+  const Icon = meta.Icon;
+  return (
+    <div
+      data-testid="inner-bubble"
+      className="relative overflow-hidden rounded-2xl border px-3 py-2 sm:px-3.5 sm:py-2.5"
+      style={{
+        borderColor: `${color}55`,
+        background: `linear-gradient(135deg, ${color}1c, ${color}08 45%, rgba(255,255,255,0.02) 100%)`,
+      }}
+    >
+      <span className="absolute inset-y-0 left-0 w-[3px]" style={{ background: color }} aria-hidden />
+      <div className="mb-1 flex flex-wrap items-center gap-1.5 pl-1 text-[11px]">
+        <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full" style={{ background: `${color}2e`, color }}>
+          <Ghost size={11} />
+        </span>
+        <span className="font-semibold tracking-tight" style={{ color }}>
+          {post.name}
+        </span>
+        <span
+          className="inline-flex items-center gap-1 rounded-full border px-1.5 py-px text-[9.5px] font-medium tracking-wide uppercase"
+          style={{ borderColor: `${color}44`, color }}
+        >
+          <Icon size={9} /> {meta.label}
+        </span>
+        {post.tookOver && (
+          <span className="rounded-full border border-amber-400/40 bg-amber-400/10 px-1.5 py-px text-[9.5px] font-medium text-amber-200">
+            took over
+          </span>
+        )}
+        <span className="ml-auto hidden items-center gap-1 text-[9.5px] tracking-wide text-zinc-600 uppercase sm:inline-flex">
+          inner self
+        </span>
+      </div>
+      <div className="space-y-1 pl-1">
+        {post.actions && <p className="text-[12.5px] leading-relaxed text-zinc-300 italic">{post.actions}</p>}
+        {post.speech && (
+          <p className="text-[12.5px] leading-relaxed font-medium" style={{ color: `${color}` }}>
+            “{post.speech}”
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
 
 /** Embedded images (markdown or <img> inside card text) open in the lightbox when tapped. */
 function enlargeEmbeddedImage(e: React.MouseEvent<HTMLDivElement>): void {
@@ -299,7 +355,19 @@ export function MessageItem({
             inRecap && 'opacity-[0.78] saturate-[0.85]',
           )}
         >
-          {streaming && !msg.content ? (
+          {msg.revealing ? (
+            <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400" data-testid="inner-reveal">
+              <TypingDots />
+              <span className="italic">{char.name}’s inner self is stirring…</span>
+              <button
+                type="button"
+                onClick={() => useLibrary.getState().revealNow(msg.id)}
+                className="ml-auto shrink-0 rounded-full border border-white/15 bg-white/[0.07] px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition hover:bg-white/15 active:scale-95"
+              >
+                Show now
+              </button>
+            </div>
+          ) : streaming && !msg.content ? (
             <div className="flex items-center gap-2 text-xs text-zinc-400">
               <TypingDots />
               <span>{char.name} is writing…</span>
@@ -321,7 +389,7 @@ export function MessageItem({
           )}
         </div>
 
-        {!streaming && (
+        {!streaming && !msg.revealing && (
           <div className="mt-1.5 flex flex-wrap items-center gap-0.5 msg-actions transition">
             <ActionBtn label="Copy message" onClick={() => void copy()}>
               {copied ? <Check size={14} className="text-emerald-400" /> : <Copy size={14} />}
@@ -402,6 +470,13 @@ export function MessageItem({
                 {msg.meta.preset ? ` · ${msg.meta.preset}` : ''}
               </span>
             )}
+          </div>
+        )}
+        {!msg.revealing && msg.inner && msg.inner.posts.length > 0 && (
+          <div className="anim-rise mt-2 space-y-1.5" data-testid="inner-bubbles">
+            {msg.inner.posts.map((p, i) => (
+              <InnerBubble key={`${p.selfId}-${i}`} post={p} />
+            ))}
           </div>
         )}
       </div>

@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Check, ChevronDown, Download, Image as ImageIcon, Loader2, Plus, Save, Sparkles, Star, Trash2 } from 'lucide-react';
-import type { Character, InjectRole, LoreEntry, LorePosition, TaskRoute } from '../types';
+import { Check, ChevronDown, Download, Ghost, Image as ImageIcon, Loader2, Plus, Save, Sparkles, Star, Trash2 } from 'lucide-react';
+import type { Character, InjectRole, InnerSelfDef, LoreEntry, LorePosition, TaskRoute } from '../types';
 import { blankCharacter, exportCardV2, safeFileName } from '../lib/card';
 import { exportCharacterPng } from '../lib/files';
 import { generateGreeting } from '../lib/greeting';
+import { DEFAULT_INNER_RULES, INNER_COLORS, newInnerSelf } from '../lib/innerself';
 import { activeConnection, resolveTarget } from '../lib/llm';
 import { cx, downloadFile, errorMessage, uid } from '../lib/util';
 import { useLibrary } from '../store/library';
@@ -21,7 +22,7 @@ import {
   textareaCls,
 } from './ui';
 
-type Tab = 'profile' | 'greetings' | 'messages' | 'lore' | 'advanced';
+type Tab = 'profile' | 'greetings' | 'messages' | 'lore' | 'inners' | 'advanced';
 
 function parseList(text: string): string[] {
   return text
@@ -404,6 +405,15 @@ export function CharacterSheet() {
 
   /* lore helpers */
   const updateLore = (patch: Partial<Character['lorebook']>) => set({ lorebook: { ...draft.lorebook, ...patch } });
+  /* inner-self helpers */
+  const inners = draft.inners ?? [];
+  const updateInner = (id: string, patch: Partial<InnerSelfDef>) =>
+    set({ inners: inners.map((d) => (d.id === id ? { ...d, ...patch } : d)) });
+  const addInner = () => {
+    const d = newInnerSelf(draft.name, inners.length, inners.length);
+    set({ inners: [...inners, { ...d, name: `${draft.name || 'Character'}'s inner self ${inners.length + 1}` }] });
+  };
+  const removeInner = (id: string) => set({ inners: inners.filter((d) => d.id !== id) });
   const updateEntry = (id: string, patch: Partial<LoreEntry>) =>
     updateLore({ entries: draft.lorebook.entries.map((e) => (e.id === id ? { ...e, ...patch } : e)) });
   const addEntry = () => {
@@ -436,6 +446,7 @@ export function CharacterSheet() {
     { id: 'greetings', label: `Greetings · ${1 + draft.alternateGreetings.length}` },
     { id: 'messages', label: 'Dialogue' },
     { id: 'lore', label: `Lorebook${draft.lorebook.entries.length ? ` · ${draft.lorebook.entries.length}` : ''}` },
+    { id: 'inners', label: `Inner selves${draft.inners?.length ? ` · ${draft.inners.length}` : ''}` },
     { id: 'advanced', label: 'Advanced' },
   ];
 
@@ -820,6 +831,175 @@ export function CharacterSheet() {
                     onChange={(patch) => updateEntry(entry.id, patch)}
                     onRemove={() => updateLore({ entries: draft.lorebook.entries.filter((e) => e.id !== entry.id) })}
                   />
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ------------------------------ inner selves ------------------------------ */}
+        {tab === 'inners' && (
+          <div className="space-y-4">
+            <div className="rounded-2xl border border-white/[0.07] bg-white/[0.03] p-3.5">
+              <div className="flex items-start gap-2.5">
+                <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-fuchsia-400/15 text-fuchsia-200">
+                  <Ghost size={15} />
+                </span>
+                <div className="min-w-0 text-[11.5px] leading-relaxed text-zinc-500">
+                  <p className="text-[12.5px] font-medium text-zinc-200">Inner selves of this card</p>
+                  <p className="mt-0.5">
+                    A hidden counterpart for each AI character on this card — its unspoken thoughts, instincts and
+                    wants. They act, move, dress, watch, wander and speak telepathically as colored bubbles in the
+                    chat. {'{{user}}'} never has one. Add several if the card holds several AI characters; each can set
+                    who it belongs to, its goal, look, rules, colour and how often it appears.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium tracking-wide text-zinc-300">Inner selves ({inners.length})</span>
+              <Button variant="soft" size="xs" onClick={addInner}>
+                <Plus size={12} /> Add inner self
+              </Button>
+            </div>
+
+            {inners.length === 0 ? (
+              <p className="rounded-2xl border border-dashed border-white/10 px-4 py-6 text-center text-xs leading-relaxed text-zinc-500">
+                None defined. A default inner self is used automatically when the Inner selves extension is on — add
+                one here to give it a name, goal and look, or to add more than one.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {inners.map((d) => (
+                  <div key={d.id} className="space-y-3 rounded-2xl border border-white/[0.07] bg-white/[0.025] p-3.5">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className="grid h-8 w-8 shrink-0 place-items-center rounded-xl"
+                        style={{ background: `${d.color}24`, color: d.color }}
+                      >
+                        <Ghost size={15} />
+                      </span>
+                      <input
+                        aria-label="Inner self name"
+                        className={`${inputCls} min-w-0 flex-1`}
+                        value={d.name}
+                        placeholder="Name, e.g. Vesper"
+                        onChange={(e) => updateInner(d.id, { name: e.target.value })}
+                      />
+                      <button
+                        type="button"
+                        aria-label={`Remove inner self ${d.name}`}
+                        onClick={() => removeInner(d.id)}
+                        className="tap-highlight grid h-9 w-9 shrink-0 place-items-center rounded-xl text-zinc-400 transition hover:bg-rose-500/15 hover:text-rose-300"
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    </div>
+
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <Field label="Belongs to character" hint="An AI character on this card — never {{user}}.">
+                        <input
+                          aria-label="Inner self character"
+                          className={inputCls}
+                          value={d.character}
+                          placeholder={draft.name || 'Character name'}
+                          onChange={(e) => updateInner(d.id, { character: e.target.value })}
+                        />
+                      </Field>
+                      <Field label="How often it appears" hint="0 = rare … 10 = almost every reply">
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="range"
+                            min={0}
+                            max={10}
+                            step={1}
+                            aria-label="Inner self frequency"
+                            value={d.frequency}
+                            onChange={(e) => updateInner(d.id, { frequency: Number(e.target.value) })}
+                            className="h-1.5 min-w-0 flex-1 accent-[var(--accent)]"
+                          />
+                          <span className="w-8 shrink-0 text-right text-[12px] tabular-nums text-zinc-300">{d.frequency}/10</span>
+                        </div>
+                      </Field>
+                    </div>
+
+                    <Field label="Goal" hint="What it wants — the drive behind its choices.">
+                      <input
+                        aria-label="Inner self goal"
+                        className={inputCls}
+                        value={d.goal}
+                        placeholder="e.g. to be acknowledged, to protect her, to take her place"
+                        onChange={(e) => updateInner(d.id, { goal: e.target.value })}
+                      />
+                    </Field>
+
+                    <Field label="Role / nature" hint="What it is and how it relates to its counterpart.">
+                      <textarea
+                        aria-label="Inner self role"
+                        className={`${textareaCls} text-[12.5px]`}
+                        rows={2}
+                        value={d.role}
+                        onChange={(e) => updateInner(d.id, { role: e.target.value })}
+                      />
+                    </Field>
+
+                    <Field label="Look / default outfit" hint="Optional — what it wears when first seen.">
+                      <input
+                        aria-label="Inner self appearance"
+                        className={inputCls}
+                        value={d.appearance}
+                        placeholder="e.g. a mirrored dress of smoke, barefoot"
+                        onChange={(e) => updateInner(d.id, { appearance: e.target.value })}
+                      />
+                    </Field>
+
+                    <Field label="Rules" hint="Behaviour rules for this inner self only.">
+                      <textarea
+                        aria-label="Inner self rules"
+                        className={`${textareaCls} text-[12.5px] leading-relaxed`}
+                        rows={3}
+                        value={d.rules}
+                        onChange={(e) => updateInner(d.id, { rules: e.target.value })}
+                      />
+                    </Field>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[10px] font-medium tracking-wide text-zinc-500 uppercase">Colour</span>
+                      {INNER_COLORS.map((c) => (
+                        <button
+                          key={c}
+                          type="button"
+                          aria-label={`Inner self colour ${c}`}
+                          aria-pressed={d.color === c}
+                          onClick={() => updateInner(d.id, { color: c })}
+                          className={cx(
+                            'h-6 w-6 rounded-full transition',
+                            d.color === c ? 'ring-2 ring-white/80 ring-offset-2 ring-offset-[#0c0c17]' : 'opacity-70 hover:opacity-100',
+                          )}
+                          style={{ background: c }}
+                        />
+                      ))}
+                      <label className="ml-auto flex items-center gap-2 text-[11.5px] text-zinc-400">
+                        Enabled
+                        <Toggle
+                          checked={d.enabled}
+                          onChange={(v) => updateInner(d.id, { enabled: v })}
+                          label={`Enable inner self ${d.name}`}
+                        />
+                      </label>
+                    </div>
+
+                    {d.rules !== DEFAULT_INNER_RULES && (
+                      <button
+                        type="button"
+                        onClick={() => updateInner(d.id, { rules: DEFAULT_INNER_RULES })}
+                        className="inline-flex items-center gap-1 text-[11px] text-zinc-500 hover:text-zinc-200"
+                      >
+                        Reset rules to default
+                      </button>
+                    )}
+                  </div>
                 ))}
               </div>
             )}

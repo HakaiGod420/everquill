@@ -16,6 +16,8 @@ import {
   type StatsKind,
 } from '../lib/stats';
 import { errorMessage, isAbortError, truncate, uid } from '../lib/util';
+import { effectiveInnerSelves, generateInner, rollInnerAppearance, stateBeforeMessage } from '../lib/innerself';
+import type { InnerSelfMessageData, InnerSelfState } from '../types';
 import { useSettings } from './settings';
 import { useUi } from './ui';
 
@@ -294,6 +296,62 @@ async function autoUpdateStats(chatId: string): Promise<void> {
 
 let abortController: AbortController | null = null;
 
+/** Per-swipe inner-self data aligned with a message's swipes (legacy `inner` belongs to the current swipe). */
+function innerArrayFor(msg: ChatMessage, len: number): (InnerSelfMessageData | null)[] {
+  const cur = msg.swipeIndex ?? 0;
+  return Array.from({ length: len }, (_, i) => msg.innerSwipes?.[i] ?? (msg.inner && i === cur ? msg.inner : null));
+}
+
+/** Attaches finished inner-self data to a reply and releases the loading hold. */
+function attachInner(chatId: string, msgId: string, data: InnerSelfMessageData): void {
+  setMessage(chatId, msgId, (m) => {
+    if (m.pending) return m; // a newer generation is already running for this message
+    const next: ChatMessage = { ...m, inner: data, revealing: false };
+    if (Array.isArray(m.innerSwipes) || (m.swipes && m.swipes.length > 0)) {
+      const len = Math.max(m.swipes?.length ?? 1, 1);
+      const arr = innerArrayFor(m, len);
+      arr[Math.max(0, Math.min(len - 1, m.swipeIndex ?? 0))] = data;
+      next.innerSwipes = arr;
+    }
+    return next;
+  });
+  useLibrary.setState((s) => ({ chats: patchChat(s.chats, chatId, (c) => ({ ...c, updatedAt: Date.now() })) }));
+  scheduleSave(chatId, true);
+}
+
+/**
+ * Inner selves writer: called once a reply is finished (and held behind `revealing`). On any failure
+ * the hold is released so the normal reply shows, without inner bubbles.
+ */
+async function finalizeInner(
+  chatId: string,
+  msgId: string,
+  charId: string,
+  opts: { prior: Record<string, InnerSelfState>; reply: string; historyText: string },
+): Promise<void> {
+  try {
+    const settings = useSettings.getState();
+    const cfg = settings.extensions.innerSelf;
+    const char = useLibrary.getState().cards.find((c) => c.id === charId);
+    if (!cfg?.enabled || !char) throw new Error('inner selves off');
+    const defs = effectiveInnerSelves(char);
+    const data = await generateInner(settings, {
+      charName: char.name,
+      charSummary: [char.description, char.personality].filter(Boolean).join(' ').slice(0, 600),
+      defs,
+      prior: opts.prior,
+      reply: opts.reply,
+      history: opts.historyText,
+      userName: settings.userName.trim() || 'Traveler',
+      cfg,
+    });
+    attachInner(chatId, msgId, data);
+  } catch {
+    setMessage(chatId, msgId, (m) => (m.revealing ? { ...m, revealing: false } : m));
+    scheduleSave(chatId, true);
+  }
+}
+
 interface StreamOutput {
   result: { content: string; reasoning: string };
   stats: PromptStats;
@@ -402,6 +460,8 @@ interface LibraryStore {
   regenerate: (messageId: string) => Promise<void>;
   swipe: (messageId: string, dir: -1 | 1) => void;
   setSwipe: (messageId: string, index: number) => void;
+  /** Release a reply held behind the inner-self loading animation ("Show now"). */
+  revealNow: (messageId: string) => void;
   editMessage: (messageId: string, content: string) => void;
   deleteMessage: (messageId: string) => void;
   deleteFrom: (messageId: string) => void;
@@ -445,17 +505,25 @@ export const useLibrary = create<LibraryStore>()((set, get) => {
     if (!chat || !target) return;
 
     let prevSwipes: string[] | undefined;
+    let prevInnerSwipes: (InnerSelfMessageData | null)[] | undefined;
     let prevIndex = 0;
     let baseContent = '';
+    // inner-self state as it stood before this message (a regenerate / swipe rolls back to this)
+    const targetIdx = chat.messages.findIndex((m) => m.id === targetId);
 
     if (mode === 'regenerate') {
       prevSwipes = target.swipes && target.swipes.length > 0 ? [...target.swipes] : [target.content];
       prevIndex = target.swipes && target.swipes.length > 0 ? (target.swipeIndex ?? 0) : 0;
+      prevInnerSwipes = innerArrayFor(target, prevSwipes.length);
       const newSwipes = [...prevSwipes, ''];
+      const newInnerSwipes = [...prevInnerSwipes, null];
       setMessage(chatId, targetId, (m) => ({
         ...m,
         swipes: newSwipes,
         swipeIndex: newSwipes.length - 1,
+        innerSwipes: newInnerSwipes,
+        inner: undefined,
+        revealing: false,
         content: '',
         pending: true,
         error: undefined,
@@ -526,10 +594,19 @@ export const useLibrary = create<LibraryStore>()((set, get) => {
       const finalContent = fixCfg?.enabled ? fixFormatting(rawFinal, fixCfg).text : rawFinal;
       const finalReasoning = out.result.reasoning || reasoning;
       const durationMs = Date.now() - started;
+      // Inner selves extension: when it's on, the finished reply is held behind a loading animation while a
+      // second, quick call writes its inner-self beat — both appear together ("Show now" releases the reply early).
+      const settingsNow = useSettings.getState();
+      const innerCfg = settingsNow.extensions.innerSelf;
+      const charNow = get().cards.find((c) => c.id === chat.characterId);
+      const innerDefs = innerCfg?.enabled && charNow ? effectiveInnerSelves(charNow) : [];
+      const willInner = innerDefs.length > 0 && rollInnerAppearance(innerCfg);
+      const innerPrior = stateBeforeMessage(chat.messages, targetIdx >= 0 ? targetIdx : chat.messages.length - 1);
       writeContent(finalContent, {
         pending: false,
         error: undefined,
         reasoning: finalReasoning || undefined,
+        ...(willInner ? { revealing: true } : {}),
         meta: {
           model: out.model,
           preset: out.presetName,
@@ -545,6 +622,16 @@ export const useLibrary = create<LibraryStore>()((set, get) => {
       scheduleSave(chatId, true);
       // RPG stats / tracker extensions: refresh the chat's values from the reply that just finished
       void autoUpdateStats(chatId);
+      if (willInner && charNow) {
+        const freshChat = get().chats.find((c) => c.id === chatId);
+        const earlier = (freshChat?.messages ?? []).filter((m) => m.id !== targetId && !m.hidden && !m.pending);
+        const historyText = statsTranscript(earlier, charNow.name, settingsNow.userName.trim() || 'Traveler', 6);
+        void finalizeInner(chatId, targetId, chat.characterId, {
+          prior: innerPrior,
+          reply: finalContent,
+          historyText,
+        });
+      }
     } catch (err) {
       const aborted = isAbortError(err);
       const partial = baseContent + full;
@@ -559,6 +646,9 @@ export const useLibrary = create<LibraryStore>()((set, get) => {
             ...m,
             swipes: prevSwipes,
             swipeIndex: prevIndex,
+            innerSwipes: prevInnerSwipes,
+            inner: prevInnerSwipes?.[prevIndex] ?? undefined,
+            revealing: false,
             content: prevSwipes![prevIndex],
             pending: false,
             error: aborted ? undefined : errorMessage(err),
@@ -883,13 +973,23 @@ export const useLibrary = create<LibraryStore>()((set, get) => {
       setMessage(chatId, messageId, (m) => {
         if (!m.swipes || m.swipes.length === 0) return m;
         const i = Math.max(0, Math.min(m.swipes.length - 1, index));
-        return { ...m, swipeIndex: i, content: m.swipes[i] };
+        // inner selves belong to the swipe: switch to that swipe's snapshot (or none for an unswiped reply)
+        const inner = m.innerSwipes ? (m.innerSwipes[i] ?? undefined) : m.inner;
+        return { ...m, swipeIndex: i, content: m.swipes[i], inner, revealing: false };
       });
       const c = get().chats.find((x) => x.id === chatId);
       if (c) {
         const next = markRecapStale(c, c.messages.findIndex((m) => m.id === messageId));
         if (next !== c) set((st) => ({ chats: patchChat(st.chats, chatId, () => next) }));
       }
+      scheduleSave(chatId, true);
+    },
+
+    /** "Show now": release the reply at once; inner bubbles appear later if the writer still succeeds. */
+    revealNow: (messageId) => {
+      const chatId = get().activeChatId;
+      if (!chatId) return;
+      setMessage(chatId, messageId, (m) => (m.revealing ? { ...m, revealing: false } : m));
       scheduleSave(chatId, true);
     },
 

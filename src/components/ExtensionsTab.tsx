@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { BookOpen, ChevronDown, Heart, Loader2, MapPin, Plus, Puzzle, RotateCcw, Settings2, Sparkles, Trash2, Wand2 } from 'lucide-react';
-import type { FormatFixConfig, StatsExtConfig, SummarizeConfig, TaskRoute, TrackField, TrackKind } from '../types';
+import { BookOpen, ChevronDown, Ghost, Heart, Loader2, MapPin, Plus, Puzzle, RotateCcw, Settings2, Sparkles, Trash2, Wand2 } from 'lucide-react';
+import type { FormatFixConfig, InnerSelfConfig, StatsExtConfig, SummarizeConfig, TaskRoute, TrackField, TrackKind } from '../types';
 import { DEFAULT_SUMMARIZE_PROMPT, SUMMARIZE_LIMITS, activeRecaps, recapEligible } from '../lib/summarize';
+import { DEFAULT_INNER_PROMPT, DEFAULT_INNER_SELF_CONFIG } from '../lib/innerself';
 import { activeConnection, resolveTarget } from '../lib/llm';
 import {
   DEFAULT_RPG,
@@ -20,7 +21,8 @@ import { cx } from '../lib/util';
 import { useLibrary } from '../store/library';
 import { useSettings } from '../store/settings';
 import { useUi } from '../store/ui';
-import { Button, NumInput, Toggle, inputCls, selectCls, textareaCls } from './ui';
+import { Button, NumInput, Segmented, Toggle, inputCls, selectCls, textareaCls } from './ui';
+import { RoutePicker } from './RoutePicker';
 
 /* ================================================================== */
 /* Extensions — optional add-ons, all off by default                    */
@@ -765,6 +767,152 @@ function FieldRow({
   );
 }
 
+function InnerSelfCard() {
+  const s = useSettings();
+  const cfg = s.extensions.innerSelf ?? DEFAULT_INNER_SELF_CONFIG;
+  const upd = (patch: Partial<InnerSelfConfig>) => s.updateExtension('innerSelf', patch);
+  const route: TaskRoute = s.taskRoutes?.inner ?? { connectionId: null, model: '' };
+  const target = resolveTarget(s, route);
+  const [open, setOpen] = useState(false);
+  const [showPrompt, setShowPrompt] = useState(false);
+
+  const summaryLine = `${target.connectionName} · ${target.model || 'no model'} · ${cfg.frequency} · take-over ${cfg.takeover ? 'allowed' : 'off'}`;
+
+  return (
+    <section
+      className={cx(
+        'rounded-3xl border p-4 transition-colors sm:p-5',
+        cfg.enabled
+          ? 'border-[color-mix(in_srgb,var(--accent)_38%,transparent)] bg-[color-mix(in_srgb,var(--accent)_7%,rgba(255,255,255,0.02))]'
+          : 'border-white/[0.07] bg-white/[0.03]',
+      )}
+    >
+      <div className="flex items-center gap-3">
+        <span
+          className={cx(
+            'grid h-11 w-11 shrink-0 place-items-center rounded-2xl transition-colors',
+            cfg.enabled ? 'gradient-accent glow-accent text-white' : 'bg-white/[0.06] text-zinc-300',
+          )}
+        >
+          <Ghost size={19} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <h4 className="truncate text-[15px] leading-tight font-semibold text-zinc-50">Inner selves</h4>
+            <Pill>Inner voices</Pill>
+          </div>
+          <div className="mt-0.5 text-[11.5px] text-zinc-500">
+            {cfg.enabled ? 'On · each AI character gets a private inner self' : 'Off · no inner bubbles in chat'}
+          </div>
+        </div>
+        <Switch checked={cfg.enabled} onChange={(v) => upd({ enabled: v })} label="Enable inner selves extension" />
+      </div>
+
+      <p className="mt-3 text-[12px] leading-relaxed text-zinc-400">
+        Every AI character gets a hidden inner self — its unspoken thoughts, instincts and wants. They act, move, change
+        outfit, watch, wander, speak telepathically and interact with each other, shown as colored bubbles under the
+        reply in the main chat. {'{{user}}'} never has one and the reply&apos;s own wording is left untouched. Both appear
+        together behind a short loading animation with a Show now skip.
+      </p>
+
+      {cfg.enabled && (
+        <>
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-label="Inner selves settings"
+            onClick={() => setOpen((v) => !v)}
+            className="tap-highlight mt-4 flex w-full items-center gap-2 rounded-2xl border border-white/[0.06] bg-black/20 px-3.5 py-2.5 text-left text-[12.5px] font-medium text-zinc-200 transition hover:bg-white/[0.04]"
+          >
+            <Settings2 size={14} className="shrink-0 text-zinc-400" />
+            <span>Settings</span>
+            <span className="ml-auto shrink-0 text-[11px] font-normal text-zinc-500">{open ? 'Hide' : 'Show'}</span>
+            <ChevronDown size={15} className={cx('shrink-0 text-zinc-500 transition', open && 'rotate-180')} />
+          </button>
+          {!open && <p className="mt-1.5 px-1 text-[11px] leading-relaxed text-zinc-500">{summaryLine}</p>}
+
+          {open && (
+            <div className="anim-rise mt-3 space-y-3">
+              <RoutePicker task="inner" title="Inner selves" />
+
+              <div className={ROW}>
+                <div className="min-w-0">
+                  <div className="text-[13.5px] text-zinc-200">How often they appear</div>
+                  <div className="mt-0.5 text-[11.5px] leading-snug text-zinc-500">
+                    Overall chance that a reply brings inner-self activity. “Often” shows them in nearly every reply;
+                    each inner self&apos;s own frequency (character sheet) decides who shows up.
+                  </div>
+                </div>
+                <Segmented
+                  value={cfg.frequency}
+                  onChange={(v) => upd({ frequency: v })}
+                  options={[
+                    { value: 'rare', label: 'Rare' },
+                    { value: 'normal', label: 'Normal' },
+                    { value: 'often', label: 'Often' },
+                  ]}
+                />
+              </div>
+
+              <div className={ROW}>
+                <div className="min-w-0">
+                  <div className="text-[13.5px] text-zinc-200">Allow take-over (slow-building, temporary)</div>
+                  <div className="mt-0.5 text-[11.5px] leading-snug text-zinc-500">
+                    Off by default. Control builds slowly (max +12 per beat) and an inner self may take over its
+                    counterpart&apos;s body only at 60+ control and only when the main character did not act; the
+                    take-over lasts one short beat, then control drops and the main self returns.
+                  </div>
+                </div>
+                <Switch checked={cfg.takeover} onChange={(v) => upd({ takeover: v })} label="Allow inner self take-over" />
+              </div>
+
+              <div className="rounded-2xl border border-white/[0.06] bg-black/25">
+                <button
+                  type="button"
+                  aria-expanded={showPrompt}
+                  onClick={() => setShowPrompt((v) => !v)}
+                  className="flex w-full items-center gap-2 px-3.5 py-2.5 text-left text-[12.5px] font-medium text-zinc-200"
+                >
+                  <ChevronDown size={14} className={cx('shrink-0 text-zinc-500 transition', showPrompt && 'rotate-180')} />
+                  Writer prompt
+                  <span className="ml-auto text-[11px] font-normal text-zinc-500">{showPrompt ? 'Hide' : 'Show'}</span>
+                </button>
+                {showPrompt && (
+                  <div className="space-y-2 border-t border-white/[0.06] px-3 py-3">
+                    <textarea
+                      aria-label="Inner selves prompt"
+                      className={`${textareaCls} font-mono text-[12px] leading-relaxed`}
+                      rows={10}
+                      value={cfg.prompt}
+                      onChange={(e) => upd({ prompt: e.target.value })}
+                    />
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[10.5px] leading-relaxed text-zinc-500">
+                        The rules for how inner selves act, track mood / outfit / location / jealousy / memories and
+                        handle take-over are added automatically. Edit each character&apos;s inner selves (name, goal,
+                        look, colour, rules, frequency) in the character sheet → Inner selves.
+                      </span>
+                      {cfg.prompt !== DEFAULT_INNER_PROMPT && (
+                        <button
+                          type="button"
+                          onClick={() => upd({ prompt: DEFAULT_INNER_PROMPT })}
+                          className="inline-flex shrink-0 items-center gap-1 rounded-lg px-1.5 py-1 text-[11px] text-zinc-400 hover:text-white"
+                        >
+                          <RotateCcw size={12} /> Reset prompt
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
 function StatsCard({ kind }: { kind: StatsKind }) {
   const s = useSettings();
   const cfg = s.extensions[kind] ?? (kind === 'rpg' ? DEFAULT_RPG : DEFAULT_TRACKER);
@@ -979,6 +1127,8 @@ export function ExtensionsTab() {
       <SummarizeCard />
 
       <FormattingCard />
+
+      <InnerSelfCard />
 
       <StatsCard kind="rpg" />
 

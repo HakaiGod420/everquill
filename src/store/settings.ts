@@ -5,6 +5,7 @@ import { DEFAULT_SETTINGS, OPENROUTER_URL, builtinPresets, clonePreset, newConne
 import { DEFAULT_SUMMARIZE, DEFAULT_SUMMARIZE_PROMPT, isLegacySummarizePrompt } from '../lib/summarize';
 import { DEFAULT_FORMAT_FIX } from '../lib/formatfix';
 import { DEFAULT_RPG, DEFAULT_TRACKER, isLegacyStatsPrompt, normalizeClock } from '../lib/stats';
+import { DEFAULT_INNER_SELF_CONFIG } from '../lib/innerself';
 
 export const SETTINGS_KEY = 'everquill.settings.v1';
 
@@ -103,6 +104,7 @@ export function migrateConnections(
       tracker: routeOf(p.taskRoutes?.tracker),
       preset: routeOf(p.taskRoutes?.preset),
       world: routeOf(p.taskRoutes?.world),
+      inner: routeOf(p.taskRoutes?.inner),
     },
   };
 }
@@ -193,6 +195,7 @@ export function mergePersistedSettings(current: Settings, p: Partial<Settings> &
       },
       formatting: { ...DEFAULT_FORMAT_FIX, ...current.extensions.formatting, ...(p.extensions?.formatting ?? {}) },
       rpg: mergeStatsConfig(DEFAULT_RPG, current.extensions.rpg, p.extensions?.rpg),
+      innerSelf: { ...DEFAULT_INNER_SELF_CONFIG, ...current.extensions.innerSelf, ...(p.extensions?.innerSelf ?? {}) },
       tracker: mergeStatsConfig(DEFAULT_TRACKER, current.extensions.tracker, p.extensions?.tracker),
     },
     thinkingBudget:
@@ -264,6 +267,7 @@ export const useSettings = create<SettingsStore>()(
           tracker: clearIfDeleted(s.taskRoutes.tracker ?? empty),
           preset: clearIfDeleted(s.taskRoutes.preset ?? empty),
           world: clearIfDeleted(s.taskRoutes.world ?? empty),
+          inner: clearIfDeleted(s.taskRoutes.inner ?? empty),
         };
         set({ connections, activeConnectionId, taskRoutes });
       },

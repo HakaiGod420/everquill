@@ -33,6 +33,73 @@ export interface DepthPrompt {
   role: InjectRole;
 }
 
+/* ------------------------------------------------------------------ */
+/* Inner selves — a hidden counterpart for every AI character          */
+/* ------------------------------------------------------------------ */
+
+/** One inner self belonging to an AI character (never to {{user}}). */
+export interface InnerSelfDef {
+  id: string;
+  /** Name of the AI character on this card it belongs to. */
+  character: string;
+  name: string;
+  /** What it is: nature, relation to its counterpart. */
+  role: string;
+  /** What it wants — the drive behind its choices. */
+  goal: string;
+  /** Default look / outfit. */
+  appearance: string;
+  color: string;
+  /** Behaviour rules (editable). */
+  rules: string;
+  /** How often it tends to appear, 0 (rare) … 10 (nearly every reply). */
+  frequency: number;
+  enabled: boolean;
+}
+
+export type InnerPresence = 'speak' | 'act' | 'watch' | 'wander';
+
+/** One inner-self beat shown under a reply as its own colored bubble. */
+export interface InnerSelfPost {
+  selfId: string;
+  name: string;
+  color: string;
+  presence: InnerPresence;
+  /** Inner actions / scene (no dialogue). */
+  actions: string;
+  /** Telepathic lines. */
+  speech: string;
+  /** Took temporary control of its counterpart in this beat. */
+  tookOver?: boolean;
+}
+
+/** Everything an inner self remembers and carries between replies. */
+export interface InnerSelfState {
+  mood: string;
+  outfit: string;
+  location: string;
+  jealousy: number;
+  control: number;
+  memories: string[];
+}
+
+/** Snapshot stored on a message (per swipe): the bubbles shown and the state after that reply. */
+export interface InnerSelfMessageData {
+  posts: InnerSelfPost[];
+  state: Record<string, InnerSelfState>;
+}
+
+/** Inner selves extension config (Settings → Extensions). */
+export interface InnerSelfConfig {
+  enabled: boolean;
+  /** How often inner selves show up: rare / normal / often. */
+  frequency: 'rare' | 'normal' | 'often';
+  /** Slow-building temporary control of the counterpart — off by default. */
+  takeover: boolean;
+  /** Global writer instruction for the inner-self model (editable). */
+  prompt: string;
+}
+
 export interface Character {
   id: string;
   name: string;
@@ -58,6 +125,8 @@ export interface Character {
   fav: boolean;
   lorebook: Lorebook;
   depthPrompt?: DepthPrompt;
+  /** Inner selves defined for this card (AI characters only — {{user}} never has one). */
+  inners?: InnerSelfDef[];
   source: 'png' | 'json' | 'builtin' | 'manual';
   spec: string;
   createdAt: number;
@@ -78,6 +147,12 @@ export interface ChatMessage {
   error?: string;
   reasoning?: string;
   hidden?: boolean;
+  /** Inner-self bubbles + state for the current swipe (Inner selves extension). */
+  inner?: InnerSelfMessageData;
+  /** Per-swipe inner data (parallel to `swipes`); `inner` mirrors the current swipe. */
+  innerSwipes?: (InnerSelfMessageData | null)[];
+  /** Reply finished but is held behind a loading animation while inner selves are written. */
+  revealing?: boolean;
   meta?: {
     model?: string;
     preset?: string;
@@ -180,6 +255,7 @@ export interface ExtensionsConfig {
   formatting: FormatFixConfig;
   rpg: StatsExtConfig;
   tracker: StatsExtConfig;
+  innerSelf: InnerSelfConfig;
 }
 
 export interface RuleBlock {
@@ -279,6 +355,8 @@ export interface TaskRoutes {
   preset?: TaskRoute;
   /** AI world generator (Settings → Worlds → Generate world). */
   world?: TaskRoute;
+  /** Inner selves writer (Inner selves extension). */
+  inner?: TaskRoute;
 }
 
 /**

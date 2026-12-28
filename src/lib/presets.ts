@@ -2,6 +2,7 @@ import type { Connection, Preset, RuleBlock, Settings } from '../types';
 import { DEFAULT_SUMMARIZE } from './summarize';
 import { DEFAULT_FORMAT_FIX } from './formatfix';
 import { DEFAULT_RPG, DEFAULT_TRACKER } from './stats';
+import { DEFAULT_INNER_SELF_CONFIG } from './innerself';
 
 export const OPENROUTER_URL = 'https://openrouter.ai/api/v1';
 
@@ -403,6 +404,7 @@ export const DEFAULT_SETTINGS: Settings = {
     tracker: { connectionId: null, model: '' },
     preset: { connectionId: null, model: '' },
     world: { connectionId: null, model: '' },
+    inner: { connectionId: null, model: '' },
   },
   stream: true,
   contextTokens: 16384,
@@ -424,6 +426,7 @@ export const DEFAULT_SETTINGS: Settings = {
     formatting: { ...DEFAULT_FORMAT_FIX },
     rpg: { ...DEFAULT_RPG, fields: DEFAULT_RPG.fields.map((f) => ({ ...f })) },
     tracker: { ...DEFAULT_TRACKER, fields: DEFAULT_TRACKER.fields.map((f) => ({ ...f })) },
+    innerSelf: { ...DEFAULT_INNER_SELF_CONFIG },
   },
   enterToSend: true,
   autoScroll: true,
