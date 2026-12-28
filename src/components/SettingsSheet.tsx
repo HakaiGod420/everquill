@@ -57,6 +57,7 @@ const EFFORTS: { value: ReasoningEffort; label: string }[] = [
 ];
 
 const WORD_PRESETS = [300, 450, 600, 900, 1200];
+const MIN_WORD_PRESETS = [0, 150, 300, 450];
 
 function chipClass(active: boolean): string {
   return cx(
@@ -71,6 +72,7 @@ function GenerationTab() {
   const setG = (patch: Partial<SamplingConfig>) => s.updateGeneration(patch);
   const effort = s.reasoningEffort ?? 'auto';
   const maxWords = Math.max(300, Math.round(Number(s.maxWords) || 600));
+  const minWords = Math.max(0, Math.round(Number(s.minWords) || 0));
 
   const budgets = [4096, 8192, 16384, 32768, 65536, 131072];
 
@@ -171,6 +173,49 @@ function GenerationTab() {
             Added to the prompt as an extra rule: {'“keep {{char}}’s reply to at most '}
             {maxWords}
             {' words”'}. Default 600, minimum 300. Pair it with Max reply tokens below — roughly 1 word ≈ 1.4 tokens.
+          </p>
+        </div>
+        <div className="h-px bg-white/[0.06]" />
+        <div>
+          <div className="mb-1.5 text-sm text-zinc-200">Min words per reply</div>
+          <div className="flex flex-wrap items-center gap-2">
+            <NumInput
+              ariaLabel="Min words per reply"
+              className="w-24"
+              min={0}
+              max={4000}
+              step={50}
+              value={minWords}
+              onCommit={(v) => s.update({ minWords: v })}
+            />
+            {MIN_WORD_PRESETS.map((v) => (
+              <button
+                key={v}
+                type="button"
+                aria-pressed={minWords === v}
+                onClick={() => s.update({ minWords: v })}
+                className={chipClass(minWords === v)}
+              >
+                {v === 0 ? 'Off' : v}
+              </button>
+            ))}
+          </div>
+          <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-500">
+            {minWords > 0 ? (
+              <>
+                Adds a floor to the length rule: {'“'}between{' '}
+                {Math.max(50, Math.min(minWords, maxWords - 50))} and at most {maxWords} words{'”'}. Leave it at Off for
+                the plain max rule.
+              </>
+            ) : (
+              <>Off — the prompt only says {'“'}at most {maxWords} words{'”'}. Set a floor when short replies keep coming back.</>
+            )}
+            {minWords > 0 && minWords >= maxWords - 50 && (
+              <span className="text-amber-200/90">
+                {' '}
+                Min is too close to max — it is capped at {Math.max(50, maxWords - 50)} words.
+              </span>
+            )}
           </p>
         </div>
         <div className="h-px bg-white/[0.06]" />

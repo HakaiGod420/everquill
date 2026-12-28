@@ -145,7 +145,7 @@ export interface FormatFixConfig {
 }
 
 /** One tracked value of the Stats & Tracker extensions. */
-export type TrackKind = 'meter' | 'number' | 'text' | 'bool';
+export type TrackKind = 'meter' | 'number' | 'text' | 'bool' | 'time';
 export type TrackValue = number | string | boolean;
 
 export interface TrackField {
@@ -291,6 +291,8 @@ export interface Settings {
   thinkingBudget: number;
   /** Soft cap injected into the prompt as an extra rule ("at most N words"). */
   maxWords: number;
+  /** Soft floor injected into the prompt ("at least N words"). 0 = no minimum. */
+  minWords: number;
   /** Minimum share (percent) of each reply that should be {{char}} speaking in quotes. 0 = rule off. */
   dialogueShare: number;
   userName: string;

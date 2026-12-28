@@ -12,6 +12,7 @@ import {
   fieldBounds,
   formatTrackValue,
   meterFill,
+  normalizeClock,
   parseStatsUpdate,
   statsBlock,
   statsTranscript,
@@ -184,7 +185,7 @@ describe('updater request + parsing', () => {
     expect(out.values.money).toBe(100);
     expect(out.values.location).toBe('railway station');
     expect(out.values.weather).toBe('snow');
-    expect(out.values.time).toBe('evening'); // untouched default
+    expect(out.values.time).toBe('20:00'); // untouched default
     expect(out.changed.sort()).toEqual(['location', 'money', 'weather']);
   });
 
@@ -256,6 +257,64 @@ describe('stats move in both directions', () => {
     expect(legacy.enabled).toBe(true);
     const custom = mergeStatsConfig(DEFAULT_RPG, undefined, { prompt: 'My own rules.' });
     expect(custom.prompt).toBe('My own rules.');
+  });
+
+  it('the default tracker time field is a 24-hour clock', () => {
+    const time = byId(DEFAULT_TRACKER_FIELDS, 'time');
+    expect(time).toMatchObject({ kind: 'time', value: '20:00' });
+    expect(DEFAULT_TRACKER_PROMPT).toMatch(/24-hour clock/);
+    expect(DEFAULT_TRACKER_PROMPT).toContain('HH:MM');
+    // every legacy prompt entry is non-empty and the current tracker default is not legacy
+    for (const p of LEGACY_STATS_PROMPTS) expect(p.trim().length).toBeGreaterThan(0);
+    expect(LEGACY_STATS_PROMPTS).not.toContain(DEFAULT_TRACKER_PROMPT);
+  });
+
+  it('normalizes clock-like input into HH:MM and rejects nonsense', () => {
+    expect(normalizeClock('21:45')).toBe('21:45');
+    expect(normalizeClock('9:05')).toBe('09:05');
+    expect(normalizeClock('21.30')).toBe('21:30');
+    expect(normalizeClock('21h30')).toBe('21:30');
+    expect(normalizeClock('2145')).toBe('21:45');
+    expect(normalizeClock('930')).toBe('09:30');
+    expect(normalizeClock('7')).toBe('07:00');
+    expect(normalizeClock(21)).toBe('21:00');
+    expect(normalizeClock(21.5)).toBe('21:30');
+    expect(normalizeClock(2130)).toBe('21:30');
+    expect(normalizeClock('9:30 pm')).toBe('21:30');
+    expect(normalizeClock('12:00 am')).toBe('00:00');
+    expect(normalizeClock('12:15 pm')).toBe('12:15');
+    expect(normalizeClock('late evening')).toBe('22:00');
+    expect(normalizeClock('around noon')).toBe('12:00');
+    expect(normalizeClock('at 21:45 sharp')).toBe('21:45');
+    expect(normalizeClock('midnight')).toBe('00:00');
+    // out of range / not a time
+    expect(normalizeClock('25:00')).toBeUndefined();
+    expect(normalizeClock('21:75')).toBeUndefined();
+    expect(normalizeClock('banana')).toBeUndefined();
+    expect(normalizeClock('')).toBeUndefined();
+  });
+
+  it('coerces and formats time fields as HH:MM (24h)', () => {
+    const time = byId(DEFAULT_TRACKER_FIELDS, 'time');
+    expect(coerceTrackValue(time, '9pm')).toBe('21:00');
+    expect(coerceTrackValue(time, 'midnight')).toBe('00:00');
+    expect(coerceTrackValue(time, 'banana')).toBeUndefined();
+    expect(formatTrackValue(time, '21:5')).toBe('21:05');
+    expect(formatTrackValue(time, 'evening')).toBe('19:00');
+    expect(formatTrackValue(time, '')).toBe('—');
+  });
+
+  it('upgrades a saved text Time field to the clock kind, keeping a parseable value', () => {
+    const oldFields = DEFAULT_TRACKER_FIELDS.map((f) => (f.id === 'time' ? { ...f, kind: 'text' as const, value: 'evening' } : f));
+    const merged = mergeStatsConfig(DEFAULT_TRACKER, undefined, { fields: oldFields });
+    const time = merged.fields.find((f) => f.id === 'time')!;
+    expect(time.kind).toBe('time');
+    expect(time.value).toBe('19:00');
+    // a custom field with its own id is left alone
+    const custom = mergeStatsConfig(DEFAULT_TRACKER, undefined, {
+      fields: [{ ...time, id: 'myclock', label: 'My clock', kind: 'text', value: 'whenever' }],
+    });
+    expect(custom.fields[0].kind).toBe('text');
   });
 
   it('the default updater prompts ask for both directions', () => {

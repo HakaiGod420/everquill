@@ -1,10 +1,11 @@
-import { useState, type CSSProperties } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 import { ChevronDown, Pencil, RefreshCw, RotateCcw } from 'lucide-react';
 import type { Chat, StatsExtConfig, TrackField, TrackValue } from '../types';
 import {
   fieldBounds,
   formatTrackValue,
   meterFill,
+  normalizeClock,
   trackValue,
   type StatsKind,
 } from '../lib/stats';
@@ -203,7 +204,65 @@ function StatTile({ field, values }: { field: TrackField; values?: Record<string
 /* editor                                                              */
 /* ------------------------------------------------------------------ */
 
+function TimeInput({
+  ariaLabel,
+  value,
+  onCommit,
+  className,
+}: {
+  ariaLabel: string;
+  value: string;
+  onCommit: (v: string) => void;
+  className?: string;
+}) {
+  const [text, setText] = useState(value);
+  useEffect(() => setText(value), [value]);
+  const commit = () => {
+    const next = normalizeClock(text);
+    if (next && next !== value) onCommit(next);
+    else if (!next) setText(value);
+  };
+  return (
+    <input
+      type="text"
+      inputMode="numeric"
+      aria-label={ariaLabel}
+      placeholder="HH:MM"
+      title="24-hour clock, e.g. 21:45"
+      className={
+        className ??
+        'w-[74px] shrink-0 rounded-xl border border-white/10 bg-white/[0.05] px-2 py-1.5 text-center font-mono text-[13px] text-zinc-100 outline-none transition placeholder:text-zinc-600 focus:border-[color-mix(in_srgb,var(--accent)_60%,transparent)] focus:ring-4 focus:ring-[color-mix(in_srgb,var(--accent)_14%,transparent)]'
+      }
+      value={text}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+      }}
+    />
+  );
+}
+
 function FieldEditor({ field, value, onChange }: { field: TrackField; value: TrackValue; onChange: (v: TrackValue) => void }) {
+  if (field.kind === 'time') {
+    return (
+      <div className="flex items-center gap-2">
+        <span
+          className="grid h-7 w-7 shrink-0 place-items-center rounded-lg"
+          style={{ background: `${field.color}1f`, color: field.color }}
+        >
+          <StatIcon name={field.icon} size={14} />
+        </span>
+        <span className="min-w-0 flex-1 truncate text-[12.5px] text-zinc-200">{field.label}</span>
+        <span className="shrink-0 text-[10.5px] text-zinc-500">24h</span>
+        <TimeInput
+          ariaLabel={`${field.label} value`}
+          value={formatTrackValue(field, value)}
+          onCommit={(v) => onChange(v)}
+        />
+      </div>
+    );
+  }
   if (field.kind === 'meter') {
     const { min, max } = fieldBounds(field);
     const n = typeof value === 'number' ? value : Number(value) || 0;
@@ -351,7 +410,7 @@ function StatPanel({ kind, chat, cfg }: { kind: StatsKind; chat: Chat; cfg: Stat
   const [editing, setEditing] = useState(false);
   const values = chat[kind];
   const meters = cfg.fields.filter((f) => f.kind === 'meter');
-  const texts = cfg.fields.filter((f) => f.kind === 'text' || f.kind === 'bool');
+  const texts = cfg.fields.filter((f) => f.kind === 'text' || f.kind === 'bool' || f.kind === 'time');
   const numbers = cfg.fields.filter((f) => f.kind === 'number');
   const tiles = [...numbers, ...texts];
 

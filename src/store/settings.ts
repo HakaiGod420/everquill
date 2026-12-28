@@ -4,7 +4,7 @@ import type { Connection, ExtensionsConfig, Preset, SamplingConfig, Settings, St
 import { DEFAULT_SETTINGS, OPENROUTER_URL, builtinPresets, clonePreset, newConnection, refreshBuiltinPresets } from '../lib/presets';
 import { DEFAULT_SUMMARIZE, DEFAULT_SUMMARIZE_PROMPT, isLegacySummarizePrompt } from '../lib/summarize';
 import { DEFAULT_FORMAT_FIX } from '../lib/formatfix';
-import { DEFAULT_RPG, DEFAULT_TRACKER, isLegacyStatsPrompt } from '../lib/stats';
+import { DEFAULT_RPG, DEFAULT_TRACKER, isLegacyStatsPrompt, normalizeClock } from '../lib/stats';
 
 export const SETTINGS_KEY = 'everquill.settings.v1';
 
@@ -117,6 +117,7 @@ export function settingsData(s: Settings): Settings {
     reasoningEffort: s.reasoningEffort,
     thinkingBudget: s.thinkingBudget ?? 0,
     maxWords: s.maxWords,
+    minWords: s.minWords ?? 0,
     dialogueShare: s.dialogueShare ?? 50,
     userName: s.userName,
     userDescription: s.userDescription,
@@ -144,7 +145,23 @@ export function mergeStatsConfig(def: StatsExtConfig, current: StatsExtConfig | 
     auto: typeof p.auto === 'boolean' ? p.auto : typeof base.auto === 'boolean' ? base.auto : def.auto,
     // an older default prompt is replaced by the current default (user-edited prompts are kept)
     prompt: isLegacyStatsPrompt(savedPrompt) ? def.prompt : savedPrompt,
-    fields: fields.filter((f) => !!f && typeof f.id === 'string').map((f) => ({ ...f })),
+    fields: fields
+      .filter((f) => !!f && typeof f.id === 'string')
+      .map((f) => {
+        // the old default tracker shipped Time as free text ("evening"): upgrade it to the 24h clock kind
+        const defField = def.fields.find((d) => d.id === f.id);
+        if (defField?.kind === 'time' && f.kind === 'text') {
+          return {
+            ...f,
+            kind: 'time' as const,
+            value: normalizeClock(f.value) ?? defField.value,
+            min: undefined,
+            max: undefined,
+            unit: undefined,
+          };
+        }
+        return { ...f };
+      }),
   };
 }
 
@@ -182,6 +199,10 @@ export function mergePersistedSettings(current: Settings, p: Partial<Settings> &
       typeof p.dialogueShare === 'number' && Number.isFinite(p.dialogueShare)
         ? Math.max(0, Math.min(100, Math.round(p.dialogueShare)))
         : current.dialogueShare,
+    minWords:
+      typeof p.minWords === 'number' && Number.isFinite(p.minWords)
+        ? Math.max(0, Math.round(p.minWords))
+        : (current.minWords ?? 0),
     // saved built-in presets pick up new default blocks (rev bump) without losing user edits
     presets: refreshBuiltinPresets(p.presets, current.presets),
   };

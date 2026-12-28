@@ -69,6 +69,7 @@ export const KIND_LABEL: Record<TrackKind, string> = {
   number: 'Number',
   text: 'Text',
   bool: 'Yes / No',
+  time: 'Time (24-hour clock)',
 };
 
 const field = (id: string, label: string, icon: string, color: string, kind: TrackKind, value: TrackValue, extra: Partial<TrackField> = {}): TrackField => ({
@@ -91,7 +92,7 @@ export const DEFAULT_RPG_FIELDS: TrackField[] = [
 ];
 
 export const DEFAULT_TRACKER_FIELDS: TrackField[] = [
-  field('time', 'Time', 'clock', '#fbbf24', 'text', 'evening'),
+  field('time', 'Time', 'clock', '#fbbf24', 'time', '20:00'),
   field('date', 'Date', 'calendar', '#60a5fa', 'text', 'Day 1'),
   field('weather', 'Weather', 'cloud-rain', '#38bdf8', 'text', 'clear'),
   field('location', 'Location', 'map-pin', '#34d399', 'text', 'where the scene opens'),
@@ -111,13 +112,15 @@ Meters CAN GO UP and they CAN GO DOWN — both directions matter, so judge the d
 Return only the fields that change, using their ids.`;
 
 export const DEFAULT_TRACKER_PROMPT = `[Chat tracker updater]
-You keep the world-state tracker of a private roleplay between {{char}} and {{user}} current. You receive the current values and the latest messages. Update only the fields the latest messages actually change or specify: time of day moves naturally, the date advances when a night passes or a new day is mentioned, weather changes only when the text implies it, location follows the characters, money goes DOWN when {{user}} spends or gives money and up only when they receive it, pregnancy follows the story. Keep short factual values (e.g. "late evening", "March 14", "heavy rain", "railway station"). Never invent changes that didn't happen.`;
+You keep the world-state tracker of a private roleplay between {{char}} and {{user}} current. You receive the current values and the latest messages. Update only the fields the latest messages actually change or specify: time of day moves naturally and is written on the 24-hour clock as "HH:MM" (e.g. 07:30, 14:05, 21:45; advance it by the minutes or hours the scene implies), the date advances when a night passes or a new day is mentioned, weather changes only when the text implies it, location follows the characters, money goes DOWN when {{user}} spends or gives money and up only when they receive it, pregnancy follows the story. Keep short factual values (e.g. "21:45", "March 14", "heavy rain", "railway station"). Never invent changes that didn't happen.`;
 
 /**
  * Older default updater prompts (shipped in earlier builds). A saved settings file carrying one of these
  * gets the current default on load, so existing installs pick up the "meters go up AND down" rules.
  */
 export const LEGACY_STATS_PROMPTS: string[] = [
+  `[Chat tracker updater]
+You keep the world-state tracker of a private roleplay between {{char}} and {{user}} current. You receive the current values and the latest messages. Update only the fields the latest messages actually change or specify: time of day moves naturally, the date advances when a night passes or a new day is mentioned, weather changes only when the text implies it, location follows the characters, money goes DOWN when {{user}} spends or gives money and up only when they receive it, pregnancy follows the story. Keep short factual values (e.g. "late evening", "March 14", "heavy rain", "railway station"). Never invent changes that didn't happen.`,
   `[RPG stats updater]
 You keep the relationship meters of a private roleplay between {{char}} and {{user}} up to date. You receive the current values and the latest messages. Adjust the meters only by what the latest events justify: kind gestures, honesty, intimacy, rejection, lies, danger, jealousy, flirting and similar moments move the numbers; ordinary small talk barely does. Text fields (mood, relationship status…) get a short phrase that describes the current state. Never invent a big jump from a small hint; change values in sensible steps (usually 0–10 points per exchange).`,
   `[Chat tracker updater]
@@ -146,6 +149,77 @@ export const DEFAULT_TRACKER: StatsExtConfig = {
 /* ------------------------------------------------------------------ */
 /* values                                                              */
 /* ------------------------------------------------------------------ */
+
+const pad2 = (n: number) => String(n).padStart(2, '0');
+const clock = (h: number, m: number) => (h >= 0 && h <= 23 && m >= 0 && m <= 59 ? `${pad2(h)}:${pad2(m)}` : undefined);
+
+/** Spoken time-of-day words the updater may still answer with for a clock field. */
+const CLOCK_WORDS: Record<string, string> = {
+  midnight: '00:00',
+  'late night': '23:30',
+  night: '22:00',
+  'late evening': '22:00',
+  nightfall: '21:00',
+  evening: '19:00',
+  dusk: '19:00',
+  sunset: '19:00',
+  'late afternoon': '17:00',
+  afternoon: '15:00',
+  noon: '12:00',
+  midday: '12:00',
+  morning: '08:00',
+  'early morning': '06:00',
+  dawn: '06:00',
+  sunrise: '06:00',
+};
+
+/**
+ * Normalises anything clock-like into a 24-hour "HH:MM" string (or undefined when it is not a time).
+ * Accepts "21:45", "9:05", "21.45", "21h45", "2145", "21", 21.5, "9:30 pm", "evening", "at 21:45".
+ */
+export function normalizeClock(raw: unknown): string | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw === 'number') {
+    if (!Number.isFinite(raw)) return undefined;
+    const n = Math.abs(raw);
+    if (n >= 100) {
+      // 2130 → 21:30, 930 → 09:30
+      return clock(Math.floor(n / 100), Math.round(n % 100));
+    }
+    const h = Math.floor(n);
+    const m = Math.round((n - h) * 60);
+    return m === 60 ? clock((h + 1) % 24, 0) : clock(h, m);
+  }
+  let s = String(raw).trim().toLowerCase().replace(/\s+/g, ' ');
+  if (!s) return undefined;
+  // 9:30 pm / 9pm / 12 a.m.
+  const ap = s.match(/^(\d{1,2})(?:[:.h ](\d{1,2}))?\s*(a\.?m\.?|p\.?m\.?)\.?$/);
+  if (ap) {
+    let h = Number(ap[1]);
+    const m = ap[2] ? Number(ap[2]) : 0;
+    if (h < 1 || h > 12) return undefined;
+    const pm = ap[3].startsWith('p');
+    if (pm && h !== 12) h += 12;
+    if (!pm && h === 12) h = 0;
+    return clock(h, m);
+  }
+  // "21:45", "at 21:45", "21.45", "21h45", "21:45:00"
+  const hm = s.match(/(?:^|[^\d])(\d{1,2})\s*[:.h]\s*(\d{1,2})(?:\s*[:.]\s*\d{1,2})?(?:[^\d]|$)/);
+  if (hm) return clock(Number(hm[1]), Number(hm[2]));
+  // "2145", "930" (3–4 digits, no separator)
+  const four = s.match(/(?:^|[^\d])(\d{3,4})(?:[^\d]|$)/);
+  if (four) {
+    const digits = four[1].padStart(4, '0');
+    return clock(Number(digits.slice(0, 2)), Number(digits.slice(2)));
+  }
+  // bare hour: "21", "9 o'clock"
+  const bare = s.match(/^(\d{1,2})(?:\s*o'?clock)?$/);
+  if (bare) return clock(Number(bare[1]), 0);
+  // spoken words: "late evening", "after dawn", "late night"
+  const keys = Object.keys(CLOCK_WORDS).sort((a, b) => b.length - a.length);
+  for (const k of keys) if (s.includes(k)) return CLOCK_WORDS[k];
+  return undefined;
+}
 
 export function fieldBounds(f: TrackField): { min: number; max: number } {
   const fallbackMax = f.kind === 'meter' ? 100 : 999999999;
@@ -176,6 +250,7 @@ export function coerceTrackValue(f: TrackField, raw: unknown): TrackValue | unde
     const s = String(raw).trim().replace(/\s+/g, ' ');
     return s.slice(0, 160);
   }
+  if (f.kind === 'time') return normalizeClock(raw);
   // meter / number — accepts "$1,200", "1 200", "12,5" and plain numbers
   let n: number;
   if (typeof raw === 'number') {
@@ -196,6 +271,12 @@ export function coerceTrackValue(f: TrackField, raw: unknown): TrackValue | unde
 /** Human-readable value, e.g. "35", "$50", "heavy rain", "Yes". */
 export function formatTrackValue(f: TrackField, v: TrackValue): string {
   if (f.kind === 'bool') return v ? 'Yes' : 'No';
+  if (f.kind === 'time') {
+    const t = normalizeClock(v);
+    if (t) return t;
+    const s = String(v ?? '').trim();
+    return s || '—';
+  }
   if (f.kind === 'meter' || f.kind === 'number') {
     const n = typeof v === 'number' ? v : Number(v);
     const num = Number.isFinite(n) ? (Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/\.?0+$/, '')) : String(v);
@@ -260,6 +341,7 @@ const KIND_RULE: Record<TrackKind, (f: TrackField) => string> = {
   number: (f) => `number from ${fieldBounds(f).min} to ${fieldBounds(f).max}${f.unit ? ` (unit ${f.unit})` : ''}`,
   text: () => 'short factual text (2–6 words)',
   bool: () => 'true or false',
+  time: () => '24-hour clock time "HH:MM" (00:00–23:59, e.g. 07:30, 21:45, 00:15)',
 };
 
 export function statsSpec(cfg: StatsExtConfig, values?: Record<string, TrackValue> | null): string {

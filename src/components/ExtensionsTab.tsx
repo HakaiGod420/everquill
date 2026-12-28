@@ -12,6 +12,7 @@ import {
   DEFAULT_TRACKER_PROMPT,
   KIND_LABEL,
   STAT_COLORS,
+  normalizeClock,
   type StatsKind,
 } from '../lib/stats';
 import { STAT_ICON_KEYS, StatIcon } from './StatIcon';
@@ -538,6 +539,38 @@ const STAT_META: Record<
   },
 };
 
+function ClockDefaultField({ label, value, onCommit }: { label: string; value: string; onCommit: (v: string) => void }) {
+  const [text, setText] = useState(value);
+  const commit = () => {
+    const next = normalizeClock(text);
+    if (next) {
+      setText(next);
+      if (next !== value) onCommit(next);
+    } else {
+      setText(value);
+    }
+  };
+  return (
+    <label className="mt-2.5 block">
+      <span className="mb-1 block text-[10px] font-medium tracking-wide text-zinc-500 uppercase">
+        Default value for new chats (24-hour clock)
+      </span>
+      <input
+        aria-label={`Default ${label}`}
+        className={inputCls}
+        inputMode="numeric"
+        placeholder="HH:MM — e.g. 20:00"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+        }}
+      />
+    </label>
+  );
+}
+
 function newStatField(kind: StatsKind): TrackField {
   return {
     id: `f_${Math.random().toString(36).slice(2, 7)}`,
@@ -556,6 +589,7 @@ function valueForKind(kindNow: TrackKind, prev: TrackField): TrackField {
   if (kindNow === 'meter') return { ...prev, kind: 'meter', value: 0, min: 0, max: 100, unit: undefined };
   if (kindNow === 'number') return { ...prev, kind: 'number', value: 0, min: 0, max: 1000000, unit: prev.unit ?? '' };
   if (kindNow === 'text') return { ...prev, kind: 'text', value: '', min: undefined, max: undefined, unit: undefined };
+  if (kindNow === 'time') return { ...prev, kind: 'time', value: '20:00', min: undefined, max: undefined, unit: undefined };
   return { ...prev, kind: 'bool', value: false, min: undefined, max: undefined, unit: undefined };
 }
 
@@ -669,6 +703,7 @@ function FieldRow({
           />
         </label>
       )}
+      {field.kind === 'time' && <ClockDefaultField label={label} value={String(field.value ?? '')} onCommit={(v) => onPatch({ value: v })} />}
       {field.kind === 'bool' && (
         <div className="mt-2.5 flex items-center justify-between gap-2 px-0.5">
           <span className="text-[11.5px] text-zinc-500">Default for new chats</span>

@@ -393,6 +393,33 @@ describe('buildPrompt — length rule (max words)', () => {
   });
 });
 
+describe('buildPrompt — length rule (min words)', () => {
+  it('is off by default (the plain max rule is used)', () => {
+    const settings = settingsWith();
+    const built = buildPrompt({ char: makeChar(), history: baseHistory, settings, preset: getPreset(settings) });
+    expect(built.system).toContain("Length: keep Mirelle's reply to at most 600 words");
+    expect(built.system).not.toContain("Length: keep Mirelle's reply between");
+  });
+
+  it('turns the rule into an explicit floor when minWords is set', () => {
+    const settings = settingsWith({ maxWords: 600, minWords: 300 });
+    const built = buildPrompt({ char: makeChar(), history: baseHistory, settings, preset: getPreset(settings) });
+    expect(built.system).toContain("Length: keep Mirelle's reply between 300 and at most 600 words");
+    expect(built.system).toContain('at least 300, never more than 600');
+    expect(built.system).not.toContain('{{user}}');
+  });
+
+  it('clamps the floor: at least 50, and never above max minus 50', () => {
+    const tiny = settingsWith({ maxWords: 600, minWords: 10 });
+    const a = buildPrompt({ char: makeChar(), history: baseHistory, settings: tiny, preset: getPreset(tiny) });
+    expect(a.system).toContain('between 50 and at most 600 words');
+
+    const high = settingsWith({ maxWords: 600, minWords: 900 });
+    const b = buildPrompt({ char: makeChar(), history: baseHistory, settings: high, preset: getPreset(high) });
+    expect(b.system).toContain('between 550 and at most 600 words');
+  });
+});
+
 describe('buildPrompt — prompt blocks (role, placement, order)', () => {
   const block = (over: Partial<RuleBlock>): RuleBlock => ({
     id: `b-${Math.random().toString(36).slice(2)}`,

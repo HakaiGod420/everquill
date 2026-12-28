@@ -41,6 +41,7 @@ const SETTINGS_KEYS: (keyof Settings)[] = [
   'reasoningEffort',
   'thinkingBudget',
   'maxWords',
+  'minWords',
   'dialogueShare',
   'userName',
   'userDescription',

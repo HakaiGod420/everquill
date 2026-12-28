@@ -408,6 +408,7 @@ export const DEFAULT_SETTINGS: Settings = {
   reasoningEffort: 'auto',
   thinkingBudget: 0,
   maxWords: 600,
+  minWords: 0,
   dialogueShare: 50,
   userName: 'Traveler',
   userDescription: '',

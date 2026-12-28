@@ -115,11 +115,16 @@ export function buildPrompt(input: BuildPromptInput): BuiltPrompt {
     }
   });
 
-  // Length control: always injected as an extra rule. Minimum 300 words so replies stay substantial.
+  // Length control: always injected as an extra rule. Minimum 300 words so replies stay substantial;
+  // an optional floor (minWords, 0 = off) turns "at most N" into "between M and N".
   const maxWords = Math.max(300, Math.round(Number(settings.maxWords) || 600));
+  const minRaw = Math.round(Number(settings.minWords) || 0);
+  const minWords = minRaw > 0 ? Math.max(50, Math.min(minRaw, maxWords - 50)) : 0;
   push(
     sub(
-      `Length: keep {{char}}'s reply to at most ${maxWords} words. Make every paragraph count and end on a beat that invites {{user}} to respond.`,
+      minWords > 0
+        ? `Length: keep {{char}}'s reply between ${minWords} and at most ${maxWords} words — at least ${minWords}, never more than ${maxWords}. Make every paragraph count and end on a beat that invites {{user}} to respond.`
+        : `Length: keep {{char}}'s reply to at most ${maxWords} words. Make every paragraph count and end on a beat that invites {{user}} to respond.`,
     ),
   );
 
