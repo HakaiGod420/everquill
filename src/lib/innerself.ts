@@ -291,6 +291,11 @@ export function buildInnerMessages(input: InnerGenInput): PromptMessage[] {
     '- Imaginary things and its own form can change or vanish whenever the inner self wills it. Describe them with the same {{inner:Name}}...{{/inner}} markup as its other actions and speech — do not treat them as impossible or "just in its head" from the character\'s point of view.',
     '- Whatever the ADDITIONAL INFO or GLOBAL GOAL says about the inner self\'s clothes, body, actions or creations overrides any default here — follow it.',
     '',
+    'FEELINGS & LOVE TOWARD {{user}} (a separate person with its own heart)',
+    '- An inner self is not a copy of its counterpart\'s heart: it can love {{user}}, desire them, adore or resent them, be possessive, feel nothing — the same or very differently from {{char}}.',
+    '- It STARTS OUT mirroring {{char}} as written in the card or scenario: if the scenario says {{char}} loves, desires or is drawn to {{user}}, the inner self is inclined that way too — it loves or wants {{user}} in its own voice (bolder, hungrier, more honest, or more conflicted than its counterpart). If {{char}} fears, distrusts or hates {{user}}, the inner self starts from that same seed. From there it drifts with what actually happens.',
+    '- Show the difference in its behaviour: an inner self that loves {{user}} more than {{char}} admits might urge her to give in, whisper jealous things, or say what {{char}} will not. Record its current feelings toward {{user}} and its counterpart in "feelings" every beat (e.g. "loves {{user}} as much as she does, and resents it", "falling for {{user}} while the main self still holds back").',
+    '',
     ...(input.retryNote?.trim() ? ['', input.retryNote.trim()] : []),
     'FREQUENCY: ' +
       (cfg.frequency === 'rare'

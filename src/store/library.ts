@@ -395,7 +395,10 @@ async function finalizeInner(
     const defs = effectiveInnerSelves(char);
     const baseInput = {
       charName: char.name,
-      charSummary: [char.description, char.personality].filter(Boolean).join(' ').slice(0, 600),
+      charSummary: [char.description, char.personality, char.scenario ? `Scenario: ${char.scenario}` : '']
+        .filter(Boolean)
+        .join(' ')
+        .slice(0, 900),
       defs,
       prior: opts.prior,
       originalReply: opts.reply,

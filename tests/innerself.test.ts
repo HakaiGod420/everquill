@@ -616,3 +616,25 @@ describe('inner selves — capabilities, retry validation & retry note', () => {
     expect(innerPassHasActivity(null, original)).toBe(false);
   });
 });
+
+describe('inner selves — independent love & feelings start aligned', () => {
+  it('explains the inner self is a separate heart that starts from the card/scenario feelings and may diverge', () => {
+    const [sys] = buildInnerMessages({
+      charName: 'Mirelle',
+      userName: 'Hakai',
+      defs: [def()],
+      prior: {},
+      originalReply: 'She looks away.',
+      history: 'Hakai: Stay.',
+      cfg: DEFAULT_INNER_SELF_CONFIG,
+    });
+    expect(sys.content).toContain('FEELINGS & LOVE TOWARD {{user}} (a separate person with its own heart)');
+    expect(sys.content).toContain('separate person');
+    expect(sys.content).toMatch(/very differently from \{\{char\}\}/);
+    expect(sys.content).toMatch(/STARTS OUT mirroring/);
+    expect(sys.content).toMatch(/if the scenario says \{\{char\}\} loves, desires or is drawn to \{\{user\}\}/);
+    expect(sys.content).toMatch(/loves or wants \{\{user\}\} in its own voice/);
+    expect(sys.content).toContain('drifts with what actually happens');
+    expect(sys.content).toMatch(/in "feelings" every beat/);
+  });
+});
