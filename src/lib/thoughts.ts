@@ -24,8 +24,15 @@ RULES
 export const DEFAULT_THOUGHTS: ThoughtsConfig = {
   enabled: false,
   maxWords: 100,
+  historyMessages: 5,
   prompt: DEFAULT_THOUGHTS_PROMPT,
 };
+
+/** Recent messages sent with a thoughts request (clamped). */
+export function clampThoughtsHistory(n: number | undefined): number {
+  const v = Math.round(Number(n) || 5);
+  return Math.max(1, Math.min(20, v));
+}
 
 export interface ThoughtsInput {
   charName: string;

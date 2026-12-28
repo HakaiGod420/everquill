@@ -217,6 +217,10 @@ export function mergePersistedSettings(current: Settings, p: Partial<Settings> &
           const v = Number(p.extensions?.thoughts?.maxWords ?? current.extensions.thoughts?.maxWords ?? DEFAULT_THOUGHTS.maxWords);
           return Number.isFinite(v) ? Math.max(15, Math.min(400, Math.round(v))) : DEFAULT_THOUGHTS.maxWords;
         })(),
+        historyMessages: (() => {
+          const v = Number(p.extensions?.thoughts?.historyMessages ?? current.extensions.thoughts?.historyMessages ?? DEFAULT_THOUGHTS.historyMessages);
+          return Number.isFinite(v) ? Math.max(1, Math.min(20, Math.round(v))) : DEFAULT_THOUGHTS.historyMessages;
+        })(),
       },
       powers: {
         ...DEFAULT_POWERS,

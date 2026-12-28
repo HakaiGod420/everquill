@@ -60,7 +60,8 @@ export const DEFAULT_SUMMARIZE: SummarizeConfig = {
   enabled: false,
   auto: true,
   threshold: 20,
-  keepRecent: 8,
+  keepRecent: 10,
+  groupSize: 5,
   maxWords: 220,
   prompt: DEFAULT_SUMMARIZE_PROMPT,
 };
@@ -87,6 +88,7 @@ export function recapReasoning(settings: Pick<Settings, 'reasoningEffort' | 'thi
 export const SUMMARIZE_LIMITS = {
   threshold: { min: 6, max: 200 },
   keepRecent: { min: 2, max: 60 },
+  groupSize: { min: 2, max: 20 },
   maxWords: { min: 60, max: 800 },
 } as const;
 
@@ -97,7 +99,69 @@ export function clampSummarize(cfg: SummarizeConfig): SummarizeConfig {
     ...cfg,
     threshold: c(cfg.threshold, SUMMARIZE_LIMITS.threshold, DEFAULT_SUMMARIZE.threshold),
     keepRecent: c(cfg.keepRecent, SUMMARIZE_LIMITS.keepRecent, DEFAULT_SUMMARIZE.keepRecent),
+    groupSize: c(Number(cfg.groupSize), SUMMARIZE_LIMITS.groupSize, DEFAULT_SUMMARIZE.groupSize),
     maxWords: c(cfg.maxWords, SUMMARIZE_LIMITS.maxWords, DEFAULT_SUMMARIZE.maxWords),
+  };
+}
+
+export interface RecapBatchPlan {
+  /** Complete groups of older messages to summarize now, oldest first (one numbered recap per group). */
+  groups: ChatMessage[][];
+  /** Flattened `groups` (what will be summarized now). */
+  toSummarize: ChatMessage[];
+  /** Older-than-keep messages that don't fill a whole group yet — they wait for later messages. */
+  remainder: ChatMessage[];
+  /** The newest `keepRecent` messages, always sent verbatim. */
+  keep: ChatMessage[];
+  /** Eligible messages already covered by the recap list (0 when rebuilding). */
+  coveredSoFar: number;
+  /** Eligible messages after the last recap (includes keep + remainder + groups). */
+  uncovered: number;
+  previousRecaps: ChatRecap[];
+  /** A stale / orphaned recap list is replaced from scratch instead of extended. */
+  rebuild: boolean;
+}
+
+/**
+ * Groups the unsummarized old messages into batches of `groupSize` (one recap per batch) and keeps
+ * the newest `keepRecent` messages verbatim. Leftover old messages that don't fill a full group are
+ * NOT summarized yet — they stay verbatim and join the next batch, so no message is ever lost in a
+ * big lump.
+ */
+export function planRecapGroups(chat: Chat, rawCfg: SummarizeConfig): RecapBatchPlan {
+  const cfg = clampSummarize(rawCfg);
+  const eligible = chat.messages.filter(recapEligible);
+  const recaps = chat.recaps ?? [];
+  let start = 0;
+  let previousRecaps: ChatRecap[] = [];
+  let rebuild = false;
+  if (recaps.length > 0) {
+    const stale = recaps.some((r) => r.stale);
+    const anchor = stale ? -1 : eligible.findIndex((m) => m.id === recaps[recaps.length - 1].lastId);
+    if (anchor >= 0) {
+      start = anchor + 1;
+      previousRecaps = recaps;
+    } else {
+      rebuild = true;
+    }
+  }
+  const uncovered = eligible.slice(start);
+  const keepCount = Math.min(cfg.keepRecent, uncovered.length);
+  const keep = uncovered.slice(uncovered.length - keepCount);
+  const old = uncovered.slice(0, uncovered.length - keepCount);
+  const size = Math.max(1, cfg.groupSize);
+  const whole = Math.floor(old.length / size) * size;
+  const groups: ChatMessage[][] = [];
+  for (let i = 0; i < whole; i += size) groups.push(old.slice(i, i + size));
+  return {
+    groups,
+    toSummarize: old.slice(0, whole),
+    remainder: old.slice(whole),
+    keep,
+    coveredSoFar: start,
+    uncovered: uncovered.length,
+    previousRecaps,
+    rebuild,
   };
 }
 

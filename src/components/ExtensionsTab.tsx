@@ -127,12 +127,14 @@ function SummarizeCard() {
   const uncovered = eligible.length - covered;
   const keep = Math.min(cfg.keepRecent, uncovered);
   const waiting = Math.max(0, uncovered - keep);
-  const canSummarize = !!activeChat && waiting >= 1 && !summarizing && !generating;
+  const groupsReady = Math.floor(waiting / cfg.groupSize);
+  const leftover = waiting % cfg.groupSize;
+  const canSummarize = !!activeChat && groupsReady >= 1 && !summarizing && !generating;
   const recapWords = recapsList.reduce((n, r) => n + wordCount(r.text), 0);
 
-  const summaryLine = `${recapTarget.connectionName} · ${recapTarget.model || 'no model'} · after ${cfg.threshold} · keep ${cfg.keepRecent} · ${cfg.maxWords}w`;
+  const summaryLine = `${recapTarget.connectionName} · ${recapTarget.model || 'no model'} · after ${cfg.threshold} · keep ${cfg.keepRecent} · ${cfg.groupSize}/group · ${cfg.maxWords}w`;
 
-  const num = (key: 'threshold' | 'keepRecent' | 'maxWords', value: number, label: string, hint: string) => {
+  const num = (key: 'threshold' | 'keepRecent' | 'groupSize' | 'maxWords', value: number, label: string, hint: string) => {
     const lim = SUMMARIZE_LIMITS[key];
     return (
       <div className={ROW}>
@@ -260,11 +262,12 @@ function SummarizeCard() {
                     checked={cfg.auto}
                     onChange={(v) => upd({ auto: v })}
                     label="Update automatically"
-                    hint={`One extra request once more than ${cfg.threshold} messages are uncovered`}
+                    hint={`One extra request per group once more than ${cfg.threshold} messages are uncovered`}
                   />
                 </div>
                 {num('threshold', cfg.threshold, 'Summarize after', 'Uncovered messages that trigger auto mode')}
                 {num('keepRecent', cfg.keepRecent, 'Keep newest', 'Always sent word-for-word')}
+                {num('groupSize', cfg.groupSize, 'Group size', 'Messages per recap — each group gets its own numbered recap')}
                 {num('maxWords', cfg.maxWords, 'Recap length', 'Target size in words')}
               </div>
 
@@ -283,7 +286,7 @@ function SummarizeCard() {
                         <>
                           <span className="font-semibold text-zinc-200">{covered}</span> in recap · {keep} verbatim ·{' '}
                           <span className={cx('font-semibold', waiting > 0 ? 'text-amber-300' : 'text-zinc-200')}>{waiting}</span>{' '}
-                          waiting
+                          waiting{groupsReady > 0 ? ` · ${groupsReady} group${groupsReady === 1 ? '' : 's'} ready` : waiting > 0 ? ` · ${leftover}/${cfg.groupSize} to a group` : ''}
                         </>
                       )}
                     </span>
@@ -342,12 +345,16 @@ function SummarizeCard() {
                       >
                         {summarizing ? <Loader2 size={14} className="animate-spin" /> : <Wand2 size={14} />}
                         {summarizing
-                          ? 'Writing recap…'
-                          : recapsList.length > 0
-                            ? stale
-                              ? 'Rebuild recaps'
-                              : `Recap new messages${waiting > 0 ? ` (→ #${recapsList.length + 1})` : ''}`
-                            : 'Summarize now'}
+                          ? groupsReady > 1 || (stale && waiting > cfg.groupSize)
+                            ? `Writing recaps…`
+                            : 'Writing recap…'
+                          : stale
+                            ? `Rebuild recaps${groupsReady > 0 ? ` (${groupsReady} group${groupsReady === 1 ? '' : 's'})` : ''}`
+                            : groupsReady > 0
+                              ? `Recap ${groupsReady} group${groupsReady === 1 ? '' : 's'}${groupsReady === 1 ? ` (→ #${recapsList.length + 1})` : ` (#${recapsList.length + 1}–#${recapsList.length + groupsReady})`}`
+                              : recapsList.length > 0
+                                ? 'Recap new messages'
+                                : 'Summarize now'}
                       </Button>
                       {recapsList.length > 0 && (
                         <Button variant="ghost" size="sm" onClick={clearSummary} disabled={summarizing}>
@@ -359,10 +366,12 @@ function SummarizeCard() {
                       {eligible.length <= cfg.keepRecent
                         ? `Recaps start after ${cfg.keepRecent} messages — the newest ${cfg.keepRecent} are always sent verbatim.`
                         : stale
-                          ? 'Rebuilding rewrites the recap list from the oldest message, so edits to covered messages are included.'
-                          : waiting > 0
-                            ? `${waiting} older message${waiting === 1 ? '' : 's'} would become recap #${recapsList.length + 1} now. Each recap covers its own block — the context carries the whole numbered list.`
-                            : `Everything except the newest ${keep} is already in the recap${recapsList.length === 1 ? '' : 's'}.`}
+                          ? `Rebuilding rewrites the recap list from the oldest message in groups of ${cfg.groupSize}, so edits to covered messages are included.`
+                          : groupsReady > 0
+                            ? `${waiting} older message${waiting === 1 ? '' : 's'} → ${groupsReady} recap${groupsReady === 1 ? '' : 's'} now (${cfg.groupSize} messages each${leftover ? `, ${leftover} left waiting for the next group` : ''}). Each group gets its own numbered recap — the context carries the whole list.`
+                            : waiting > 0
+                              ? `${waiting} older message${waiting === 1 ? '' : 's'} waiting — ${cfg.groupSize - leftover} more${cfg.groupSize - leftover === 1 ? '' : ''} to fill the next group of ${cfg.groupSize}. They stay verbatim until then, so nothing is lost.`
+                              : `Everything except the newest ${keep} is already in the recap${recapsList.length === 1 ? '' : 's'}.`}
                     </p>
                   </>
                 )}
@@ -975,6 +984,25 @@ function ThoughtsCard() {
           {open && (
             <div className="anim-rise mt-3 space-y-3">
               <RoutePicker task="thoughts" title="Thoughts" />
+
+              <div className={ROW}>
+                <div className="min-w-0">
+                  <div className="text-[13.5px] text-zinc-200">Recent messages sent</div>
+                  <div className="mt-0.5 text-[11.5px] leading-snug text-zinc-500">
+                    How many of the last messages of the scene go with the request so the thought fits the moment.
+                    Default 5.
+                  </div>
+                </div>
+                <NumInput
+                  ariaLabel="Thoughts history messages"
+                  className="w-24"
+                  min={1}
+                  max={20}
+                  step={1}
+                  value={Math.max(1, Math.min(20, Math.round(Number(cfg.historyMessages) || 5)))}
+                  onCommit={(v) => upd({ historyMessages: Math.max(1, Math.min(20, Math.round(v))) })}
+                />
+              </div>
 
               <div className={ROW}>
                 <div className="min-w-0">

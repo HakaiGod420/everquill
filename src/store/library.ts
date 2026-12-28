@@ -7,7 +7,7 @@ import { generateReply, reasoningHeadroom, resolveTarget } from '../lib/llm';
 import { fixFormatting } from '../lib/formatfix';
 import { getPreset } from '../lib/presets';
 import { buildPrompt, type HistoryTurn } from '../lib/prompt';
-import { clampSummarize, recapEligible, recapSplit, recapsPromptText, summarizeMessages } from '../lib/summarize';
+import { planRecapGroups, recapEligible, recapSplit, recapsPromptText, clampSummarize, summarizeMessages } from '../lib/summarize';
 import {
   buildStatsUpdateMessages,
   parseStatsUpdate,
@@ -157,49 +157,9 @@ function markRecapStale(chat: Chat, messageIndex: number): Chat {
 }
 
 /**
- * Messages not yet covered by the recap list, split into the next batch (to summarize now → one new
- * numbered recap) and the newest messages kept verbatim. A stale or orphaned list is rebuilt from the
- * oldest message instead of being extended (`rebuild` = true → the old list is replaced).
- */
-function recapPlan(chat: Chat): {
-  toSummarize: ChatMessage[];
-  coveredSoFar: number;
-  uncovered: number;
-  keep: number;
-  previousRecaps: ChatRecap[];
-  rebuild: boolean;
-} {
-  const cfg = clampSummarize(useSettings.getState().extensions.summarize);
-  const eligible = chat.messages.filter(recapEligible);
-  const recaps = chat.recaps ?? [];
-  let start = 0;
-  let previousRecaps: ChatRecap[] = [];
-  let rebuild = false;
-  if (recaps.length > 0) {
-    const stale = recaps.some((r) => r.stale);
-    const anchor = stale ? -1 : eligible.findIndex((m) => m.id === recaps[recaps.length - 1].lastId);
-    if (anchor >= 0) {
-      start = anchor + 1;
-      previousRecaps = recaps;
-    } else {
-      rebuild = true;
-    }
-  }
-  const uncovered = eligible.slice(start);
-  const keep = Math.min(cfg.keepRecent, uncovered.length);
-  return {
-    toSummarize: uncovered.slice(0, Math.max(0, uncovered.length - keep)),
-    coveredSoFar: start,
-    uncovered: uncovered.length,
-    keep,
-    previousRecaps,
-    rebuild,
-  };
-}
-
-/**
- * Auto mode: if the extension is enabled and more messages than `threshold` are uncovered, fold
- * everything except the newest `keepRecent` into the recap before the reply is generated.
+ * Auto mode: if the extension is enabled and more messages than `threshold` are uncovered, fold the
+ * oldest complete groups (groupSize messages each → one numbered recap per group) into the recap
+ * before the reply is generated. Leftovers that don't fill a group wait for later messages.
  */
 async function autoSummarize(chatId: string): Promise<void> {
   const cfg = useSettings.getState().extensions.summarize;
@@ -209,8 +169,9 @@ async function autoSummarize(chatId: string): Promise<void> {
   if (blockedUntil && Date.now() < blockedUntil) return;
   const chat = useLibrary.getState().chats.find((c) => c.id === chatId);
   if (!chat) return;
-  const plan = recapPlan(chat);
+  const plan = planRecapGroups(chat, cfg);
   if (plan.uncovered <= clampSummarize(cfg).threshold) return;
+  if (plan.groups.length === 0) return; // not enough old messages for a full group yet
   await useLibrary.getState().summarizeNow({ auto: true });
 }
 
@@ -378,7 +339,8 @@ async function writeThoughtsFor(chatId: string, msgId: string): Promise<void> {
     const reply = msg.swipes && msg.swipes.length > 0 ? (msg.swipes[msg.swipeIndex ?? 0] ?? '') : msg.content;
     if (!reply.trim()) return;
     const earlier = chat.messages.slice(0, idx < 0 ? undefined : idx).filter((m) => !m.hidden && !m.pending && m.content.trim());
-    const history = statsTranscript(earlier, char.name, settings.userName.trim() || 'Traveler', 6);
+    // only the last N messages of the scene (default 5) go with the thought request — enough to fit the moment
+    const history = statsTranscript(earlier, char.name, settings.userName.trim() || 'Traveler', Math.max(1, Math.min(20, Math.round(Number(cfg.historyMessages) || 5))));
     const input = thoughtsInputFrom(
       char,
       settings.userName.trim() || 'Traveler',
@@ -1265,71 +1227,93 @@ export const useLibrary = create<LibraryStore>()((set, get) => {
       if (s.summarizing || s.generating) return false;
       const settings = useSettings.getState();
       const cfg = clampSummarize(settings.extensions.summarize);
-      const plan = recapPlan(chat);
-      if (plan.toSummarize.length === 0) {
+      const plan = planRecapGroups(chat, cfg);
+      if (plan.groups.length === 0) {
         if (!opts.auto) {
+          const eligibleCount = chat.messages.filter(recapEligible).length;
+          const oldCount = Math.max(0, plan.uncovered - plan.keep.length);
+          const need = oldCount > 0 ? Math.max(0, cfg.groupSize - (oldCount % cfg.groupSize)) : cfg.groupSize;
           useUi.getState().toast(
-            plan.coveredSoFar > 0
-              ? `Nothing new to summarize — the recaps already cover ${plan.coveredSoFar} message${plan.coveredSoFar === 1 ? '' : 's'} and the newest ${plan.uncovered} stay verbatim.`
-              : `Not enough messages yet — a recap starts after ${cfg.keepRecent} messages (this chat has ${chat.messages.filter(recapEligible).length}).`,
+            oldCount > 0
+              ? `Not enough old messages for a full group yet — ${oldCount} older message${oldCount === 1 ? '' : 's'} waiting; ${need} more to fill the next group of ${cfg.groupSize} (the newest ${plan.keep.length} always stay verbatim).`
+              : plan.coveredSoFar > 0
+                ? `Nothing new to summarize — the recaps already cover ${plan.coveredSoFar} message${plan.coveredSoFar === 1 ? '' : 's'} and the newest ${plan.uncovered} stay verbatim (a group needs ${cfg.groupSize} older messages).`
+                : `Not enough messages yet — messages older than the newest ${cfg.keepRecent} are summarized in groups of ${cfg.groupSize} (this chat has ${eligibleCount}).`,
             'info',
           );
         }
         return false;
       }
 
-      const slice = plan.toSummarize;
+      const reportRecapError = (err: unknown) => {
+        const raw = errorMessage(err);
+        const target = resolveTarget(settings, settings.taskRoutes?.summarize);
+        const thinkingSnag = /ran out of reply tokens|thinking but no reply text|empty response|empty recap/i.test(raw);
+        useUi
+          .getState()
+          .toast(
+            thinkingSnag
+              ? `Could not write the recap: the recap model (${target.connectionName} · ${target.model || 'no model'}) spent its reply budget thinking and wrote no text. Pick a non-thinking, cheap model for recaps — Settings → Extensions → Story recap → Settings → Model for recaps.`
+              : `Could not write the recap: ${raw}`,
+            'error',
+          );
+      };
+
+      // One numbered recap per complete group of `groupSize` messages (oldest group first); earlier
+      // recaps feed each later group as context only. Groups already written are kept if a later one fails.
+      const base = plan.rebuild ? [] : plan.previousRecaps;
+      const added: ChatRecap[] = [];
+      let lastErr: unknown = null;
       set({ summarizing: true, generating: true });
       try {
-        const text = await summarizeMessages(settings, {
-          charName: char.name,
-          userName: settings.userName.trim() || 'Traveler',
-          messages: slice,
-          // earlier recaps are context only (never rewritten); a stale list is rebuilt from scratch
-          previous: plan.previousRecaps.length ? recapsPromptText(plan.previousRecaps) : undefined,
-          recapCount: plan.previousRecaps.length,
-          cfg,
-        });
-        const anchorId = slice[slice.length - 1].id;
-        const now = get().chats.find((c) => c.id === chat.id);
-        if (!now || !now.messages.some((m) => m.id === anchorId)) return false;
-        const recap: ChatRecap = {
-          id: uid('recap'),
-          text,
-          lastId: anchorId,
-          covered: slice.length,
-          createdAt: Date.now(),
-        };
-        const recaps = plan.rebuild || plan.previousRecaps.length === 0 ? [recap] : [...plan.previousRecaps, recap];
-        set((st) => ({
-          chats: patchChat(st.chats, chat.id, (c) => ({ ...c, recaps })),
-        }));
-        scheduleSave(chat.id, true);
+        for (const group of plan.groups) {
+          try {
+            const text = await summarizeMessages(settings, {
+              charName: char.name,
+              userName: settings.userName.trim() || 'Traveler',
+              messages: group,
+              previous: base.length + added.length ? recapsPromptText([...base, ...added]) : undefined,
+              recapCount: base.length + added.length,
+              cfg,
+            });
+            const anchorId = group[group.length - 1].id;
+            const now = get().chats.find((c) => c.id === chat.id);
+            if (!now || !now.messages.some((m) => m.id === anchorId)) {
+              lastErr = new Error('The chat changed while recapping.');
+              break;
+            }
+            added.push({ id: uid('recap'), text, lastId: anchorId, covered: group.length, createdAt: Date.now() });
+            // persist after each group so a later failure keeps the groups already summarized
+            set((st) => ({
+              chats: patchChat(st.chats, chat.id, (c) => ({ ...c, recaps: [...base, ...added] })),
+            }));
+            scheduleSave(chat.id, true);
+          } catch (e) {
+            lastErr = e;
+            break;
+          }
+        }
+        if (added.length === 0) throw lastErr ?? new Error('No recap was written.');
         autoSummarizeBlocked.delete(chat.id);
-        const total = plan.coveredSoFar + slice.length;
+        const newCount = added.reduce((n, r) => n + r.covered, 0);
+        const recaps = [...base, ...added];
+        const total = plan.coveredSoFar + newCount;
         useUi.getState().toast(
-          `Recap #${recaps.length} added — covers ${slice.length} new message${slice.length === 1 ? '' : 's'} (recaps cover ${total} message${total === 1 ? '' : 's'} in ${recaps.length} part${recaps.length === 1 ? '' : 's'}).`,
-          'ok',
+          added.length === 1
+            ? `Recap #${recaps.length} added — covers ${newCount} new message${newCount === 1 ? '' : 's'} (recaps cover ${total} message${total === 1 ? '' : 's'} in ${recaps.length} part${recaps.length === 1 ? '' : 's'}).`
+            : `${added.length} recaps added (#${base.length + 1}–#${recaps.length}) — cover ${newCount} new messages in groups of ${cfg.groupSize} (recaps cover ${total} messages in ${recaps.length} parts).`,
+          lastErr ? 'info' : 'ok',
         );
+        if (lastErr && !opts.auto) reportRecapError(lastErr);
         return true;
       } catch (err) {
         if (!isAbortError(err)) {
-          const raw = errorMessage(err);
           if (opts.auto) {
             // automatic recap failures stay silent and pause auto-recaps for a while — the chat reply itself
             // is unaffected, so an error toast on every turn would look like a stuck error state
             autoSummarizeBlocked.set(chat.id, Date.now() + 5 * 60_000);
           } else {
-            const target = resolveTarget(settings, settings.taskRoutes?.summarize);
-            const thinkingSnag = /ran out of reply tokens|thinking but no reply text|empty response|empty recap/i.test(raw);
-            useUi
-              .getState()
-              .toast(
-                thinkingSnag
-                  ? `Could not write the recap: the recap model (${target.connectionName} · ${target.model || 'no model'}) spent its reply budget thinking and wrote no text. Pick a non-thinking, cheap model for recaps — Settings → Extensions → Story recap → Settings → Model for recaps.`
-                  : `Could not write the recap: ${raw}`,
-                'error',
-              );
+            reportRecapError(err);
           }
         }
         return false;

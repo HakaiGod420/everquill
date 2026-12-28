@@ -7,6 +7,7 @@ import {
   buildThoughtsMessages,
   formatThoughtsHtml,
   generateThoughts,
+  clampThoughtsHistory,
   parseThoughts,
   thoughtsInputFrom,
   worldSettingForThoughts,
@@ -14,9 +15,14 @@ import {
 import { DEFAULT_THOUGHTS as PRESET_DEFAULT_THOUGHTS } from '../src/lib/thoughts';
 
 describe('thoughts extension — defaults', () => {
-  it('is off by default with a 100-word cap and an editable prompt', () => {
+  it('is off by default with a 100-word cap, 5 recent messages and an editable prompt', () => {
     expect(DEFAULT_THOUGHTS.enabled).toBe(false);
     expect(DEFAULT_THOUGHTS.maxWords).toBe(100);
+    expect(DEFAULT_THOUGHTS.historyMessages).toBe(5);
+    expect(clampThoughtsHistory(undefined)).toBe(5);
+    expect(clampThoughtsHistory(0)).toBe(5);
+    expect(clampThoughtsHistory(50)).toBe(20);
+    expect(clampThoughtsHistory(8)).toBe(8);
     expect(DEFAULT_THOUGHTS.prompt).toBe(DEFAULT_THOUGHTS_PROMPT);
     expect(DEFAULT_SETTINGS.extensions.thoughts).toEqual(PRESET_DEFAULT_THOUGHTS);
     expect(DEFAULT_SETTINGS.extensions.thoughts.enabled).toBe(false);

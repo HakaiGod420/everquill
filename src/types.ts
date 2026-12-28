@@ -216,6 +216,8 @@ export interface SummarizeConfig {
   threshold: number;
   /** Newest messages that are always sent verbatim. */
   keepRecent: number;
+  /** Older messages are summarized in complete groups of this size — one numbered recap per group. */
+  groupSize: number;
   /** Target length of the recap in words. */
   maxWords: number;
   /** Instruction for the summarizer model ({{char}} / {{user}} macros work). */
@@ -279,6 +281,8 @@ export interface ThoughtsConfig {
   enabled: boolean;
   /** Hard word cap for each thought (default 100). */
   maxWords: number;
+  /** How many recent messages of the scene are sent with the thought request (default 5). */
+  historyMessages: number;
   /** Editable writer instruction ({maxWords}, {{char}} and {{user}} are substituted). */
   prompt: string;
 }
