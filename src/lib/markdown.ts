@@ -100,21 +100,28 @@ export function decorateDialogue(html: string): string {
  * Unknown names use `fallbackColor`; stray or unclosed markers are stripped. Runs before markdown so
  * the text inside the markers is still parsed as markdown.
  */
-export function expandInnerMarkup(text: string, colors: Record<string, string> = {}, fallbackColor = '#c084fc'): string {
+export function expandInnerMarkup(
+  text: string,
+  colors: Record<string, string> = {},
+  fallbackColor = '#c084fc',
+  names: Record<string, string> = {},
+): string {
   if (!text || !/\{\{\s*\/?\s*(?:inner|mind)/i.test(text)) return text;
   const hex = (c: string | undefined) => (c && /^#[0-9a-f]{3,8}$/i.test(c.trim()) ? c.trim() : '');
-  const entries = Object.entries(colors).map(([k, v]) => [k.trim().toLowerCase(), hex(v)] as const);
-  const colorFor = (name: string) => {
-    const key = name.trim().toLowerCase();
-    const hit = entries.find(([k]) => k === key);
-    return hit?.[1] || hex(fallbackColor) || '#c084fc';
+  const colorMap = new Map(Object.entries(colors).map(([k, v]) => [k.trim().toLowerCase(), hex(v)] as const));
+  const nameMap = new Map(Object.entries(names).map(([k, v]) => [k.trim().toLowerCase(), v.trim()] as const));
+  const resolve = (raw: string): { display: string; color: string } => {
+    const key = raw.trim().toLowerCase();
+    // the model may write the inner self's display name, or (wrongly) its id — both resolve to the same self
+    const display = nameMap.get(key) || raw.trim();
+    const color = colorMap.get(display.toLowerCase()) || colorMap.get(key) || hex(fallbackColor) || '#c084fc';
+    return { display: display.slice(0, 40), color };
   };
   let out = text.replace(
     /\{\{\s*inner\s*[:\|]?\s*([^{}]+?)\s*\}\}([\s\S]*?)\{\{\s*\/\s*inner\s*\}\}/gi,
     (_m, name: string, body: string) => {
-      const n = String(name).trim().slice(0, 40);
-      const attr = n.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '').replace(/>/g, '');
-      const color = colorFor(n);
+      const { display, color } = resolve(String(name));
+      const attr = display.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '').replace(/>/g, '');
       return `<span class="rp-inner" data-self="${attr}" style="color:${color};--inner-color:${color}">${body.trim()}</span>`;
     },
   );
@@ -132,7 +139,7 @@ export function renderMessageHtml(
   content: string,
   ctx: { char: string; user: string },
   seed?: string,
-  opts?: { innerColors?: Record<string, string> },
+  opts?: { innerColors?: Record<string, string>; innerNames?: Record<string, string> },
 ): string {
   if (!content) return '';
   ensureHook();
@@ -142,6 +149,8 @@ export function renderMessageHtml(
       rng: seed !== undefined ? mulberry32(seedFrom(seed)) : undefined,
     }),
     opts?.innerColors,
+    '#c084fc',
+    opts?.innerNames,
   );
   let raw: string;
   try {

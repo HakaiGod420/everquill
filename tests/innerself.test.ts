@@ -40,6 +40,7 @@ const state = (over: Partial<InnerSelfState> = {}): InnerSelfState => ({
   jealousy: 10,
   control: 0,
   goal: 'to be acknowledged',
+  personality: '',
   feelings: '',
   corruption: 0,
   memories: ['she noticed the lantern'],
@@ -78,6 +79,14 @@ describe('inner selves — definitions & defaults', () => {
     expect(DEFAULT_INNER_PROMPT).toMatch(/corruption/i);
     expect(DEFAULT_INNER_PROMPT).toMatch(/at most 10 per beat/i);
     expect(DEFAULT_INNER_PROMPT).toMatch(/may evolve/i);
+    // shown as many times as needed, allowed to exceed the normal word limit
+    expect(DEFAULT_INNER_PROMPT).toMatch(/MANY times in one reply/i);
+    expect(DEFAULT_INNER_PROMPT).toMatch(/longer than the stage-1 reply/i);
+    expect(DEFAULT_INNER_PROMPT).toMatch(/past the chat's normal word limit/i);
+    // inner selves start with their counterpart's personality, then drift on their own
+    expect(DEFAULT_INNER_PROMPT).toMatch(/personality close to their counterpart's/i);
+    expect(DEFAULT_INNER_PROMPT).toContain('"personality"');
+    expect(DEFAULT_INNER_PROMPT).toMatch(/never its id/i);
   });
 
   it('recognises the older writer prompt as legacy (so saved settings upgrade)', () => {
@@ -90,7 +99,7 @@ describe('inner selves — definitions & defaults', () => {
   it('gives a card without inners one implicit default that belongs to that character', () => {
     const defs = effectiveInnerSelves(char());
     expect(defs).toHaveLength(1);
-    expect(defs[0].name).toBe('Mirelle\'s inner self');
+    expect(defs[0].name).toBe('Inner Mirelle');
     expect(defs[0].character).toBe('Mirelle');
     expect(defs[0].id).toContain('inner_default_');
   });
@@ -175,7 +184,8 @@ describe('inner selves — writer prompt', () => {
   it('includes each inner self’s identity, goal, rules, frequency and current state', () => {
     const [sys, user] = buildInnerMessages(baseInput);
     expect(sys.role).toBe('system');
-    expect(sys.content).toContain('id "in1" — Vesper (inner self of Mirelle)');
+    expect(sys.content).toContain('id "in1" — display name: "Vesper" (inner self of Mirelle)');
+    expect(sys.content).toContain('personality now: same temperament and voice as its counterpart so far');
     expect(sys.content).toContain('goal: to be acknowledged');
     expect(sys.content).toContain('a mirror of Mirelle’s hunger');
     expect(sys.content).toContain('frequency: 7/10');
@@ -369,6 +379,7 @@ describe('inner selves — the rewrite pass', () => {
             presence: 'act',
             actions: 'x',
             goal: 'to take Mirelle’s place beside Hakai',
+            personality: 'colder than Mirelle, more possessive',
             feelings: 'in love with Hakai; resents Mirelle',
             corruption: 100,
           },
@@ -380,12 +391,14 @@ describe('inner selves — the rewrite pass', () => {
       original,
     );
     expect(out.state.in1.goal).toBe('to take Mirelle’s place beside Hakai');
+    expect(out.state.in1.personality).toBe('colder than Mirelle, more possessive');
     expect(out.state.in1.feelings).toBe('in love with Hakai; resents Mirelle');
     expect(out.state.in1.corruption).toBe(10); // slow-building: max +10 per beat
     const fall = parseInnerReply(JSON.stringify({ selves: [{ id: 'in1', presence: 'none', corruption: 0 }] }), defs, { in1: state({ corruption: 80 }) }, { takeover: false }, original);
     expect(fall.state.in1.corruption).toBe(55); // may fall faster
     expect(fall.state.in1.goal).toBe('to be acknowledged'); // untouched when omitted
-    expect(fall.state.in1.feelings).toBe(''); 
+    expect(fall.state.in1.feelings).toBe('');
+    expect(fall.state.in1.personality).toBe('');
   });
 });
 
@@ -414,5 +427,30 @@ describe('inner selves — inline markup rendering', () => {
 
   it('leaves plain text untouched', () => {
     expect(expandInnerMarkup('Nothing to see here.', { Vesper: '#fff' })).toBe('Nothing to see here.');
+  });
+});
+
+describe('inner selves — markup details', () => {
+  it('renders several inner segments and several mind segments in one reply', () => {
+    const text =
+      'A {{inner:Vesper}}first whisper{{/inner}} B {{mind}}*no.*{{/mind}} C {{inner:Vesper}}second whisper{{/inner}} D {{mind}}*fine.*{{/mind}} E';
+    const html = expandInnerMarkup(text, { vesper: '#f472b6' });
+    expect(html.match(/class="rp-inner"/g)).toHaveLength(2);
+    expect(html.match(/class="rp-mind"/g)).toHaveLength(2);
+    expect(html).toContain('first whisper');
+    expect(html).toContain('second whisper');
+    expect(html).not.toContain('{{');
+  });
+
+  it('resolves an inner self id used in the markup to its display name and colour', () => {
+    const html = expandInnerMarkup(
+      '{{inner:inner_default_char_abc}}*It watches.*{{/inner}}',
+      { 'inner daisy': '#34d399', inner_default_char_abc: '#34d399' },
+      '#c084fc',
+      { inner_default_char_abc: 'Inner Daisy', 'inner daisy': 'Inner Daisy' },
+    );
+    expect(html).toContain('data-self="Inner Daisy"');
+    expect(html).toContain('color:#34d399');
+    expect(html).not.toContain('INNER_DEFAULT');
   });
 });

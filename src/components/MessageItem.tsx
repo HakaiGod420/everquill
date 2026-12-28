@@ -162,12 +162,25 @@ export function MessageItem({
   const [showReasoning, setShowReasoning] = useState(false);
 
   const html = useMemo(() => {
-    // colours for the inline inner-self markup ({{inner:Name}}...{{/inner}}): card definitions first, then
-    // whatever the inner pass recorded on this message
+    // colours + display names for the inline inner-self markup ({{inner:Name}}...{{/inner}}): card definitions
+    // first (name and id both resolve to the inner self), then whatever the inner pass recorded on this message
     const colors: Record<string, string> = {};
-    for (const d of effectiveInnerSelves(char)) if (d?.name) colors[d.name] = d.color;
-    for (const p of msg.inner?.posts ?? []) if (p?.name) colors[p.name] = p.color;
-    return renderMessageHtml(msg.content, { char: char.name, user: userName }, msg.id, { innerColors: colors });
+    const names: Record<string, string> = {};
+    const add = (name: string, color: string, id?: string) => {
+      if (!name) return;
+      colors[name.toLowerCase()] = color;
+      names[name.toLowerCase()] = name;
+      if (id) {
+        colors[id.toLowerCase()] = color;
+        names[id.toLowerCase()] = name;
+      }
+    };
+    for (const d of effectiveInnerSelves(char)) add(d.name, d.color, d.id);
+    for (const p of msg.inner?.posts ?? []) add(p.name, p.color, p.selfId);
+    return renderMessageHtml(msg.content, { char: char.name, user: userName }, msg.id, {
+      innerColors: colors,
+      innerNames: names,
+    });
   }, [msg.content, msg.id, msg.inner, char, userName]);
 
   // when the reply already carries inline inner-self markup, the separate bubbles would duplicate it

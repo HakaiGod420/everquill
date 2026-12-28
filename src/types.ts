@@ -82,6 +82,8 @@ export interface InnerSelfState {
   control: number;
   /** Its current goal — may drift from the card's starting goal as it changes. */
   goal: string;
+  /** Its own personality, starting close to its counterpart's and drifting as it changes. */
+  personality: string;
   /** Its own feelings toward {{user}} / its counterpart (e.g. "secretly in love with Hakai, resents Mirelle"). */
   feelings: string;
   /** How far it has crept into its counterpart's desires (0–100, slow-building; not body control). */

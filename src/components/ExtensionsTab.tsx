@@ -774,7 +774,6 @@ function InnerSelfCard() {
   const route: TaskRoute = s.taskRoutes?.inner ?? { connectionId: null, model: '' };
   const target = resolveTarget(s, route);
   const [open, setOpen] = useState(false);
-  const [showPrompt, setShowPrompt] = useState(false);
 
   const summaryLine = `${target.connectionName} · ${target.model || 'no model'} · ${cfg.frequency} · take-over ${cfg.takeover ? 'allowed' : 'off'}`;
 
@@ -868,50 +867,38 @@ function InnerSelfCard() {
                 <Switch checked={cfg.takeover} onChange={(v) => upd({ takeover: v })} label="Allow inner self take-over" />
               </div>
 
-              <div className="rounded-2xl border border-white/[0.06] bg-black/25">
-                <button
-                  type="button"
-                  aria-expanded={showPrompt}
-                  onClick={() => setShowPrompt((v) => !v)}
-                  className="flex w-full items-center gap-2 px-3.5 py-2.5 text-left text-[12.5px] font-medium text-zinc-200"
-                >
-                  <ChevronDown size={14} className={cx('shrink-0 text-zinc-500 transition', showPrompt && 'rotate-180')} />
-                  Writer prompt
-                  <span className="ml-auto text-[11px] font-normal text-zinc-500">{showPrompt ? 'Hide' : 'Show'}</span>
-                </button>
-                {showPrompt && (
-                  <div className="space-y-2 border-t border-white/[0.06] px-3 py-3">
-                    <p className="text-[11px] leading-relaxed text-zinc-500">
-                      What the rewrite pass is told: keep the stage-1 reply&apos;s events and spoken lines, weave inner
-                      selves in with {'{{inner:Name}}'}…{'{{/inner}}'} and mark {'{{char}}'}&apos;s silent answers with{' '}
-                      {'{{mind}}'}…{'{{/mind}}'}. The state rules (mood, outfit, location, jealousy, feelings, goal,
-                      corruption, memories) and take-over rules are added automatically.
-                    </p>
-                    <textarea
-                      aria-label="Inner selves prompt"
-                      className={`${textareaCls} font-mono text-[12px] leading-relaxed`}
-                      rows={10}
-                      value={cfg.prompt}
-                      onChange={(e) => upd({ prompt: e.target.value })}
-                    />
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-[10.5px] leading-relaxed text-zinc-500">
-                        The rules for how inner selves act, track mood / outfit / location / jealousy / memories and
-                        handle take-over are added automatically. Edit each character&apos;s inner selves (name, goal,
-                        look, colour, rules, frequency) in the character sheet → Inner selves.
-                      </span>
-                      {cfg.prompt !== DEFAULT_INNER_PROMPT && (
-                        <button
-                          type="button"
-                          onClick={() => upd({ prompt: DEFAULT_INNER_PROMPT })}
-                          className="inline-flex shrink-0 items-center gap-1 rounded-lg px-1.5 py-1 text-[11px] text-zinc-400 hover:text-white"
-                        >
-                          <RotateCcw size={12} /> Reset prompt
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                )}
+              <div className="space-y-2 rounded-2xl border border-white/[0.06] bg-black/25 px-3 py-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[13px] font-medium text-zinc-200">Prompt</span>
+                  {cfg.prompt !== DEFAULT_INNER_PROMPT && (
+                    <button
+                      type="button"
+                      onClick={() => upd({ prompt: DEFAULT_INNER_PROMPT })}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-lg px-1.5 py-1 text-[11px] text-zinc-400 hover:text-white"
+                    >
+                      <RotateCcw size={12} /> Reset prompt
+                    </button>
+                  )}
+                </div>
+                <p className="text-[11px] leading-relaxed text-zinc-500">
+                  The rewrite-pass instructions. Keep the reply&apos;s events and spoken lines, weave inner selves in
+                  (several times per reply is fine, even past the word limit) with {'{{inner:Name}}'}…{'{{/inner}}'} and
+                  mark {'{{char}}'}&apos;s silent answers with {'{{mind}}'}…{'{{/mind}}'}. The state rules (mood, outfit,
+                  location, jealousy, personality, feelings, goal, corruption, memories) and take-over rules are added
+                  automatically.
+                </p>
+                <textarea
+                  aria-label="Inner selves prompt"
+                  className={`${textareaCls} font-mono text-[12px] leading-relaxed`}
+                  rows={12}
+                  value={cfg.prompt}
+                  onChange={(e) => upd({ prompt: e.target.value })}
+                />
+                <p className="text-[10.5px] leading-relaxed text-zinc-500">
+                  Per-character inner selves (name, starting goal, look, colour, rules, how often it appears) live in
+                  the character sheet → Inner selves. Their personality, feelings and goals then drift on their own
+                  in the story.
+                </p>
               </div>
             </div>
           )}

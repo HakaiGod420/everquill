@@ -37,18 +37,19 @@ Every AI character may have one or more inner selves: a ghost-like hidden counte
 REWRITE RULES
 - Keep the stage-1 reply's meaning, events, {{char}}'s spoken lines and ending beat intact. You may add small connective details, inner-self actions and the character's reactions to them, but do not remove beats, change facts, rewrite dialogue, or write {{user}}'s actions, speech or thoughts.
 - Place inner-self activity where the prose calls for it — between paragraphs OR inside a paragraph, right after the action or line it reacts to. Do not just append inner selves at the end.
+- Inner selves may appear MANY times in one reply: use as many {{inner:Name}} segments as the moment needs — the same inner self several times, several inner selves taking turns, and {{mind}} answers between them. Never limit yourself to one segment.
+- Length: the rewrite MAY run longer than the stage-1 reply — inner-self additions may push it past the chat's normal word limit, and that is allowed. Never cut stage-1 content to stay short; keep all of it.
 - Markup (use exactly this, and only this):
-  * {{inner:Name}}...{{/inner}} around everything an inner self does or says (actions, telepathic lines). Use that inner self's displayed name.
+  * {{inner:Name}}...{{/inner}} around everything an inner self does or says (actions, telepathic lines). Name must be the inner self's display name exactly as listed below (never its id).
   * {{mind}}...{{/mind}} around {{char}}'s silent answer, thought or telepathic reply to an inner self (not spoken aloud).
   * Anything {{char}} says out loud to {{user}} stays plain quoted dialogue and NEVER goes inside markers.
   * Never nest markers, never leave them unclosed, and keep each marked segment inside one paragraph.
-  * Example shape: *She sets the cup down.* "I am fine." {{inner:Vesper}}*Vesper flickers at her shoulder, arms folded.* "Liar. Tell him what you saw."{{/inner}} {{mind}}*Not now.*{{/mind}} "Why are you looking at me like that?"
-- Length: stay close to the stage-1 reply length (do not double it). The stage-1 text is the base; inner-self additions should read as part of the same prose.
+  * Example shape: *She sets the cup down.* "I am fine." {{inner:Vesper}}*Vesper flickers at her shoulder, arms folded.* "Liar. Tell him what you saw."{{/inner}} {{mind}}*Not now.*{{/mind}} "Why are you looking at me like that?" Two beats later she could add another {{inner:Vesper}}…{{/inner}} and another {{mind}}…{{/mind}} around her reply.
 
 PERSONAL CHANGES (track every beat)
-- Inner selves are not static: they have their own feelings and goals that change with the story. One may fall in love with {{user}} while its counterpart does not, grow jealous of the counterpart, be praised or ignored, change its goal, and try to corrupt its counterpart — whispering until the main self wants what the inner self wants.
+- Inner selves are not static. They start out with a personality close to their counterpart's — the same voice, temperament and habits, like the other side of the same mirror — and then change on their own as the story goes. Record how this inner self's personality is drifting in "personality" (short phrase, e.g. "still gentle like her, now colder and more possessive"). Their feelings and goals evolve too: one may fall in love with {{user}} while its counterpart does not, grow jealous of the counterpart, be praised or ignored, change its goal, and try to corrupt its counterpart — whispering until the main self wants what the inner self wants.
 - "corruption" (0–100) is how far an inner self has crept into its counterpart's desires: raise it by at most 10 per beat and only when it actively pushes or is listened to; let it fall when the main self resists. High corruption means the character's choices start bending toward the inner self's goal — it is NOT body control.
-- "goal": the inner self's current goal (may evolve), "feelings": its own feelings toward {{user}} and its counterpart (short phrase), plus mood, outfit, location, jealousy (0–100), control (0–100) and a one-line memory of this beat (or null).
+- "goal": the inner self's current goal (may evolve), "feelings": its own feelings toward {{user}} and its counterpart (short phrase), "personality": its current temperament, plus mood, outfit, location, jealousy (0–100), control (0–100) and a one-line memory of this beat (or null).
 - Not every inner self appears every beat: follow the frequency notes; use presence "none" when it is absent this beat (it still tracks state and memory).
 
 For each inner self choose ONE presence for this beat:
@@ -108,7 +109,7 @@ export function effectiveInnerSelves(char: Character): InnerSelfDef[] {
   const defs = (char.inners ?? []).filter((d) => d && d.enabled !== false && (d.name ?? '').trim().length > 0);
   if (defs.length > 0) return defs.map((d) => ({ ...d, character: d.character?.trim() || char.name }));
   const fallback = newInnerSelf(char.name, 0, char.name.length);
-  return [{ ...fallback, id: `inner_default_${char.id}`, character: char.name, name: `${char.name}'s inner self` }];
+  return [{ ...fallback, id: `inner_default_${char.id}`, character: char.name, name: `Inner ${char.name}` }];
 }
 
 export const defaultInnerState = (def: InnerSelfDef): InnerSelfState => ({
@@ -118,6 +119,7 @@ export const defaultInnerState = (def: InnerSelfDef): InnerSelfState => ({
   jealousy: 0,
   control: 0,
   goal: def.goal || '',
+  personality: '',
   feelings: '',
   corruption: 0,
   memories: [],
@@ -129,7 +131,15 @@ export function initInnerState(defs: InnerSelfDef[], prior?: Record<string, Inne
     const p = prior?.[d.id];
     const base = defaultInnerState(d);
     out[d.id] = p
-      ? { ...base, ...p, memories: [...(p.memories ?? [])], goal: p.goal ?? base.goal, feelings: p.feelings ?? '', corruption: Number.isFinite(p.corruption) ? p.corruption : 0 }
+      ? {
+          ...base,
+          ...p,
+          memories: [...(p.memories ?? [])],
+          goal: p.goal ?? base.goal,
+          personality: p.personality ?? '',
+          feelings: p.feelings ?? '',
+          corruption: Number.isFinite(p.corruption) ? p.corruption : 0,
+        }
       : { ...base, memories: [] };
   }
   return out;
@@ -187,9 +197,10 @@ export function buildInnerMessages(input: InnerGenInput): PromptMessage[] {
   const selfLines = defs.map((d) => {
     const s = state[d.id];
     return [
-      `- id "${d.id}" — ${d.name} (inner self of ${d.character || charName})`,
+      `- id "${d.id}" — display name: "${d.name}" (inner self of ${d.character || charName})`,
       `  role: ${d.role || 'hidden inner self'}`,
       `  starting goal: ${d.goal || 'unstated'} · current goal: ${s.goal || d.goal || 'unstated'}`,
+      `  personality now: ${s.personality || 'same temperament and voice as its counterpart so far'}`,
       `  feelings right now: ${s.feelings || 'not yet voiced'}`,
       `  look: ${d.appearance || 'not set'} · frequency: ${Math.max(0, Math.min(10, d.frequency))}/10`,
       d.rules?.trim() ? `  rules:\n${d.rules.trim().split('\n').map((l) => `    ${l}`).join('\n')}` : '',
@@ -224,7 +235,7 @@ export function buildInnerMessages(input: InnerGenInput): PromptMessage[] {
     ...selfLines,
     '',
     'Reply with ONLY a JSON object, no prose, no code fences:',
-    '{"reply":"<the full rewritten reply with {{inner:Name}}...{{/inner}} and {{mind}}...{{/mind}} markup>","selves":[{"id":"<inner self id>","presence":"speak|act|watch|wander|none","actions":"...","speech":"...","tookOver":false,"mood":"...","outfit":"...","location":"...","jealousy":0,"control":0,"goal":"current goal","feelings":"its feelings toward {{user}} / counterpart","corruption":0,"memory":"one-line memory or null"}]}',
+    '{"reply":"<the full rewritten reply with {{inner:Name}}...{{/inner}} and {{mind}}...{{/mind}} markup>","selves":[{"id":"<inner self id>","presence":"speak|act|watch|wander|none","actions":"...","speech":"...","tookOver":false,"mood":"...","outfit":"...","location":"...","jealousy":0,"control":0,"goal":"current goal","personality":"current temperament","feelings":"its feelings toward {{user}} / counterpart","corruption":0,"memory":"one-line memory or null"}]}',
     'One entry per inner self from the list above — use its exact id. "reply" is mandatory and must contain the complete final reply text.',
   ].join('\n');
 
@@ -300,6 +311,8 @@ export function parseInnerReply(
     if (location) next.location = location.slice(0, 120);
     const goal = asStr(e.goal);
     if (goal) next.goal = goal.slice(0, 200);
+    const personality = asStr(e.personality);
+    if (personality) next.personality = personality.slice(0, 300);
     const feelings = asStr(e.feelings);
     if (feelings) next.feelings = feelings.slice(0, 300);
     const j = Number(e.jealousy);
