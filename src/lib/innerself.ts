@@ -207,7 +207,9 @@ const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n
 
 /** Chance that any inner self shows up on a given reply. */
 export function rollInnerAppearance(cfg: Pick<InnerSelfConfig, 'frequency'>, rnd: () => number = Math.random): boolean {
-  const chance = cfg.frequency === 'rare' ? 0.3 : cfg.frequency === 'often' ? 0.95 : 0.65;
+  // With the write-on-every-reply behaviour, 'normal' and 'often' run the rewrite pass on every reply —
+  // the per-self frequency decides who shows up. Only 'rare' skips most replies.
+  const chance = cfg.frequency === 'rare' ? 0.3 : 1;
   return rnd() < chance;
 }
 

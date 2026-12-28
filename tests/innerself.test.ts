@@ -177,10 +177,9 @@ describe('inner selves — frequency', () => {
     const rnd = (v: number) => () => v;
     expect(rollInnerAppearance({ frequency: 'rare' }, rnd(0.2))).toBe(true);
     expect(rollInnerAppearance({ frequency: 'rare' }, rnd(0.4))).toBe(false);
-    expect(rollInnerAppearance({ frequency: 'normal' }, rnd(0.6))).toBe(true);
-    expect(rollInnerAppearance({ frequency: 'normal' }, rnd(0.7))).toBe(false);
-    expect(rollInnerAppearance({ frequency: 'often' }, rnd(0.94))).toBe(true);
-    expect(rollInnerAppearance({ frequency: 'often' }, rnd(0.97))).toBe(false);
+    // normal and often run the rewrite pass on every reply
+    expect(rollInnerAppearance({ frequency: 'normal' }, rnd(0.99))).toBe(true);
+    expect(rollInnerAppearance({ frequency: 'often' }, rnd(0.99))).toBe(true);
   });
 });
 

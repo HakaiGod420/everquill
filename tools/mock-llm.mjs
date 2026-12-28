@@ -25,6 +25,44 @@ function charNameFrom(system) {
   return 'The Narrator';
 }
 
+function buildInnerReply(body) {
+  const messages = Array.isArray(body.messages) ? body.messages : [];
+  const system = messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
+  const user = messages.filter((m) => m.role === 'user').map((m) => m.content).join('\n\n');
+  const ids = [...system.matchAll(/-\s*id\s*"([^"]+)"\s*—\s*display name:\s*"([^"]+)"/g)].map((m) => ({ id: m[1], name: m[2] }));
+  const self = ids[0] ?? { id: 'in1', name: 'Vesper' };
+  const marker = 'Stage-1 reply to rewrite';
+  const i = user.indexOf(marker);
+  let stage = i >= 0 ? user.slice(i + marker.length) : user;
+  const colon = stage.indexOf('\n');
+  if (colon >= 0 && stage.slice(0, colon).startsWith(' (')) stage = stage.slice(colon + 1);
+  stage = stage.trim();
+  const para = stage.split(/\n\n/);
+  const woven = [para[0] ?? stage, `{{inner:${self.name}}}*A cold voice beside her ear, unheard by anyone else.* “Look at you, shaking. Tell him the truth before I do.”{{/inner}} {{mind}}Not now. Please — not now.{{/mind}}`, para.slice(1).join('\n\n')]
+    .filter(Boolean)
+    .join('\n\n');
+  const payload = {
+    reply: woven,
+    selves: [
+      {
+        id: self.id,
+        presence: 'speak',
+        actions: '*She leans in from behind the glass, a smile too sharp.*',
+        speech: 'He is lying to you. You can feel it.',
+        mood: 'covetous',
+        outfit: 'a smoke-grey dress',
+        location: 'behind the mirror',
+        jealousy: 35,
+        corruption: 10,
+        feelings: 'jealous of how easily he breathes',
+        personality: 'braver than her counterpart, with a cruel edge',
+        memory: 'He said the words again.',
+      },
+    ],
+  };
+  return JSON.stringify(payload);
+}
+
 function buildReply(body) {
   const messages = Array.isArray(body.messages) ? body.messages : [];
   const system = messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
@@ -35,6 +73,12 @@ function buildReply(body) {
   const isGm = /Game Master|\[Game mechanics\]|DC 13/.test(system);
   const continuation = messages.some((m) => m.role === 'system' && /Continue .*last message/.test(m.content));
   const impersonate = messages.some((m) => m.role === 'system' && /Write .*next message only/.test(m.content));
+
+  // Extension passes used by the mock for offline end-to-end tests
+  if (/inner-self pass/i.test(system)) return buildInnerReply(body);
+  if (/^\[Private thoughts\]/m.test(system)) {
+    return '**Stop it.** He is *too close* and my hands will not stop shaking — I should step back before he notices.';
+  }
 
   if (impersonate) {
     return "[Impersonated draft] *I set the lantern down on the wet stone and take a slow breath.* “Alright. Start with what you were going to say before the bell rang.”";

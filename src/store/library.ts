@@ -271,11 +271,16 @@ function innerArrayFor(msg: ChatMessage, len: number): (InnerSelfMessageData | n
   return Array.from({ length: len }, (_, i) => msg.innerSwipes?.[i] ?? (msg.inner && i === cur ? msg.inner : null));
 }
 
+/** Messages where the user pressed "Show now" — the inner pass must not replace the stage-1 reply. */
+const innerSkipped = new Set<string>();
+
 /** Attaches the inner pass result: swaps in the rewritten reply (if any), stores inner data, releases the hold. */
 function attachInner(chatId: string, msgId: string, data: InnerSelfMessageData): void {
+  const skipped = innerSkipped.has(msgId);
+  innerSkipped.delete(msgId);
   setMessage(chatId, msgId, (m) => {
     if (m.pending) return m; // a newer generation is already running for this message
-    if (m.revealing !== true) return m; // "Show now" was pressed — keep the stage-1 reply as it is
+    if (skipped) return m.revealing ? { ...m, revealing: false } : m; // "Show now" — keep the stage-1 reply
     const rewritten = data.reply?.trim() ?? '';
     const next: ChatMessage = { ...m, inner: data, revealing: false };
     if (rewritten) next.content = rewritten;
@@ -380,6 +385,8 @@ async function finalizeInner(
   const controller = new AbortController();
   innerAborts.get(msgId)?.abort();
   innerAborts.set(msgId, controller);
+  // Never leave a reply stuck behind the loader forever: if the inner model hangs, reveal the stage-1 reply.
+  const timeout = setTimeout(() => controller.abort(), 75_000);
   try {
     const settings = useSettings.getState();
     const cfg = settings.extensions.innerSelf;
@@ -406,6 +413,7 @@ async function finalizeInner(
     setMessage(chatId, msgId, (m) => (m.revealing ? { ...m, revealing: false } : m));
     scheduleSave(chatId, true);
   } finally {
+    clearTimeout(timeout);
     if (innerAborts.get(msgId) === controller) innerAborts.delete(msgId);
   }
 }
@@ -574,6 +582,7 @@ export const useLibrary = create<LibraryStore>()((set, get) => {
     const innerCharStart = get().cards.find((c) => c.id === chat.characterId);
     const innerDefs = innerCfgStart?.enabled && innerCharStart ? effectiveInnerSelves(innerCharStart) : [];
     const innerWillRun = innerDefs.length > 0 && rollInnerAppearance(innerCfgStart);
+    innerSkipped.delete(targetId);
     const innerPrior = stateBeforeMessage(chat.messages, targetIdx >= 0 ? targetIdx : chat.messages.length - 1);
 
     if (mode === 'regenerate') {
@@ -1069,6 +1078,7 @@ export const useLibrary = create<LibraryStore>()((set, get) => {
       if (!chatId) return;
       innerAborts.get(messageId)?.abort();
       innerAborts.delete(messageId);
+      innerSkipped.add(messageId);
       setMessage(chatId, messageId, (m) => (m.revealing ? { ...m, revealing: false } : m));
       scheduleSave(chatId, true);
     },
