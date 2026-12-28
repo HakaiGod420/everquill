@@ -1,0 +1,228 @@
+// Everquill dev mock — an OpenAI-compatible chat server with streaming, used to test the app
+// end-to-end without an OpenRouter key.  Usage: node tools/mock-llm.mjs   (port 8123)
+import { createServer } from 'node:http';
+import { appendFileSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const LOG = join(here, 'mock-requests.jsonl');
+const PORT = Number(process.env.MOCK_PORT || 8123);
+
+const MODELS = [
+  { id: 'mock/everquill-roleplay', name: 'Mock Roleplayer', context_length: 32768 },
+  { id: 'mock/reasoner', name: 'Mock Reasoner (thinking)', context_length: 65536 },
+  { id: 'mock/gamemaster', name: 'Mock Game Master', context_length: 32768 },
+];
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function charNameFrom(system) {
+  const m = /^(.+?)'s description:/m.exec(system);
+  if (m) return m[1].trim().slice(0, 40);
+  const gm = /You are the Game Master/.test(system);
+  if (gm) return 'The Chronicler';
+  return 'The Narrator';
+}
+
+function buildReply(body) {
+  const messages = Array.isArray(body.messages) ? body.messages : [];
+  const system = messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
+  const chat = messages.filter((m) => m.role !== 'system');
+  const lastUser = [...chat].reverse().find((m) => m.role === 'user');
+  const userText = (lastUser?.content || '').trim();
+  const char = charNameFrom(system);
+  const isGm = /Game Master|\[Game mechanics\]|DC 13/.test(system);
+  const continuation = messages.some((m) => m.role === 'system' && /Continue .*last message/.test(m.content));
+  const impersonate = messages.some((m) => m.role === 'system' && /Write .*next message only/.test(m.content));
+
+  if (impersonate) {
+    return "[Impersonated draft] *I set the lantern down on the wet stone and take a slow breath.* “Alright. Start with what you were going to say before the bell rang.”";
+  }
+  if (continuation) {
+    return '\n\n*She lets the silence stretch just long enough to be deliberate.* “There — that’s the part I wanted to hear.”';
+  }
+
+  const base = userText || 'the story so far';
+  const quoted = base.length > 120 ? base.slice(0, 117) + '…' : base;
+
+  const paragraphs = [];
+  if (/\broll test\b/i.test(userText)) {
+    paragraphs.push('*A pair of bone dice skitter across the tabletop.* The roll comes up `{{roll:2d6+1}}`.');
+  }
+  if (isGm) {
+    paragraphs.push(
+      `*The lantern gutters as ${char} leans over the map, one finger tracing the road north.* “You want to know what happened at the fair? Then listen carefully, because I will only say it once.”`,
+      `[Insight check: 13 + 2 = 15 vs DC 13 — success] The merchant’s smile is a heartbeat too late, and his eyes keep drifting to the door behind you. He is expecting someone — and it is not you.`,
+      `*He slides a folded paper across the boards and taps it twice.* “Take it to the **Bell and Candle** before midnight. Ask for the woman with the brass key. Tell her the river remembered her name.”`,
+      'What do you do — ask about the letter, follow the merchant, or slip out and read it first?',
+    );
+  } else {
+    paragraphs.push(
+      `*${char} looks up at the sound of your voice, and for a moment the whole room seems to hold its breath — rain on the glass, the low complaint of the floorboards, the warm smell of lamp oil.* “${quoted.replace(/[*_`]/g, '')},” she echoes, testing the words like a coin against her teeth. “That’s a dangerous thing to say to me tonight.”`,
+      `*She moves closer, slow and deliberate, one hand finding the edge of the table between you.* “Because I was hoping you’d say it. And hoping you wouldn’t.” Her voice drops, almost lost under the rain. “Tell me you meant it — and then tell me what you’re going to do about it.”`,
+    );
+    if (/mature|explicit|intimacy/i.test(system)) {
+      paragraphs.push('*She lets the distance between you close to nothing at all.* “I’ve been patient,” she murmurs, “and patience is a kind of hunger.”');
+    }
+  }
+  return paragraphs.join('\n\n');
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+function cors(res) {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Headers', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+}
+
+function sendJson(res, code, body) {
+  const data = JSON.stringify(body);
+  res.writeHead(code, { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) });
+  res.end(data);
+}
+
+const server = createServer(async (req, res) => {
+  cors(res);
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204).end();
+    return;
+  }
+  const url = new URL(req.url, 'http://localhost');
+  const path = url.pathname.replace(/^\/v1/, '');
+
+  if (req.method === 'GET' && path === '/models') {
+    sendJson(res, 200, {
+      object: 'list',
+      data: MODELS.map((m) => ({ ...m, object: 'model', pricing: { prompt: '0', completion: '0' } })),
+    });
+    return;
+  }
+
+  if (req.method === 'GET' && path === '/key') {
+    sendJson(res, 200, { data: { label: 'mock key', usage: 0.42, limit: null } });
+    return;
+  }
+
+  if (req.method === 'POST' && path === '/chat/completions') {
+    let body;
+    try {
+      body = JSON.parse(await readBody(req));
+    } catch {
+      sendJson(res, 400, { error: { message: 'Invalid JSON body' } });
+      return;
+    }
+    const reply = buildReply(body);
+    const lastUser = [...(body.messages ?? [])].reverse().find((m) => m.role === 'user')?.content ?? '';
+    try {
+      const fullSystem = (body.messages ?? []).filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
+      appendFileSync(
+        LOG,
+        JSON.stringify({
+          at: new Date().toISOString(),
+          model: body.model,
+          stream: !!body.stream,
+          temperature: body.temperature,
+          max_tokens: body.max_tokens,
+          reasoning: body.reasoning ?? null,
+          lengthRule: (fullSystem.match(/at most \d+ words/) ?? [null])[0],
+          messageCount: body.messages?.length ?? 0,
+          roles: (body.messages ?? []).map((m) => m.role[0]).join(''),
+          system: (body.messages ?? []).find((m) => m.role === 'system')?.content?.slice(0, 300) ?? '',
+          lastUser: String(lastUser).slice(0, 200),
+        }) + '\n',
+      );
+    } catch {
+      /* logging is best effort */
+    }
+
+    const wantsThink = /reason/i.test(body.model ?? '');
+    const effort = body.reasoning?.effort ?? 'auto';
+    const thought = `The user wants a scene beat. Keep it in character, end on an opening. (reasoning effort: ${effort})`;
+    if (!body.stream) {
+      sendJson(res, 200, {
+        id: 'chatcmpl-mock',
+        object: 'chat.completion',
+        model: body.model,
+        choices: [
+          {
+            index: 0,
+            message: {
+              role: 'assistant',
+              content: reply,
+              ...(wantsThink ? { reasoning: thought } : {}),
+            },
+            finish_reason: 'stop',
+          },
+        ],
+        usage: { prompt_tokens: 100 + (body.messages?.length ?? 0) * 40, completion_tokens: 120, total_tokens: 220 },
+      });
+      return;
+    }
+
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    });
+    const send = (obj) => res.write(`data: ${JSON.stringify(obj)}\n\n`);
+    const chunk = (delta, finish = null) =>
+      send({
+        id: 'chatcmpl-mock',
+        object: 'chat.completion.chunk',
+        model: body.model,
+        choices: [{ index: 0, delta, finish_reason: finish }],
+      });
+
+    res.write(': mock stream open\n\n');
+    chunk({ role: 'assistant' });
+    let aborted = false;
+    req.on('close', () => {
+      aborted = true;
+    });
+
+    if (wantsThink) {
+      for (const word of thought.split(/(\s+)/)) {
+        if (aborted) return;
+        chunk({ reasoning: word });
+        await sleep(8);
+      }
+    }
+
+    const tokens = reply.match(/\S+\s*/g) ?? [reply];
+    for (let i = 0; i < tokens.length; i++) {
+      if (aborted) return;
+      chunk({ content: tokens[i] });
+      await sleep(6 + (i % 5) * 2);
+      if (/^\[\w+\]$/.test(tokens[i].trim()) || tokens[i].trim().endsWith('.')) {
+        // no-op: keeps paragraph rhythm natural enough for a mock
+      }
+    }
+    chunk({}, 'stop');
+    send({
+      id: 'chatcmpl-mock',
+      object: 'chat.completion.chunk',
+      model: body.model,
+      choices: [],
+      usage: { prompt_tokens: 100 + (body.messages?.length ?? 0) * 40, completion_tokens: tokens.length, total_tokens: 220 + tokens.length },
+    });
+    res.write('data: [DONE]\n\n');
+    res.end();
+    return;
+  }
+
+  sendJson(res, 404, { error: { message: `Mock: no route for ${req.method} ${req.url}` } });
+});
+
+server.listen(PORT, '127.0.0.1', () => {
+  console.log(`Everquill mock LLM listening on http://127.0.0.1:${PORT}/v1  (models: ${MODELS.map((m) => m.id).join(', ')})`);
+});

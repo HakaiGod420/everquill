@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Typecheck · tests · build
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node-version: [20, 22]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+      - run: npm ci
+      - name: Typecheck
+        run: npx tsc --noEmit -p tsconfig.json
+      - name: Unit tests
+        run: npm test
+      - name: Production build
+        run: npm run build
+      - name: Smoke-test the server
+        run: |
+          EVERQUILL_DATA="$RUNNER_TEMP/eq-data" node server.mjs 8080 &
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:8080/api/health > /dev/null; then break; fi
+            sleep 0.5
+          done
+          curl -fsS http://127.0.0.1:8080/api/health | tee /dev/stderr | grep -q '"ok":true'
+          curl -fsS http://127.0.0.1:8080/ | grep -q '<div id="root">'
+          kill %1

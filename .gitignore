@@ -1,0 +1,22 @@
+# dependencies / build output
+node_modules/
+dist/
+*.tsbuildinfo
+*.local
+.DS_Store
+Thumbs.db
+
+# private data — NEVER commit: settings (API keys), cards and chats live here
+data/
+
+# local logs, mock traces, temp bundles, packaged release zips
+tools/*.log
+tools/mock-requests.jsonl
+tools/.tmp-*
+*.zip
+*.log
+
+# editor
+.vscode/*
+!.vscode/extensions.json
+.idea/

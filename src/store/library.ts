@@ -1,0 +1,1157 @@
+import { create } from 'zustand';
+import type { Character, Chat, ChatMessage, ChatRecap, PromptStats, TrackValue } from '../types';
+import { blankCharacter, emptyLorebook } from '../lib/card';
+import { createChat, syncChatGreetings, visibleHistory } from '../lib/chat';
+import { dbClear, dbDelete, dbDeleteMany, dbGetAll, dbPut } from '../lib/db';
+import { generateReply, reasoningHeadroom, resolveTarget } from '../lib/llm';
+import { fixFormatting } from '../lib/formatfix';
+import { getPreset } from '../lib/presets';
+import { buildPrompt, type HistoryTurn } from '../lib/prompt';
+import { clampSummarize, recapEligible, recapSplit, recapsPromptText, summarizeMessages } from '../lib/summarize';
+import {
+  buildStatsUpdateMessages,
+  parseStatsUpdate,
+  statsBlock,
+  statsTranscript,
+  type StatsKind,
+} from '../lib/stats';
+import { errorMessage, isAbortError, truncate, uid } from '../lib/util';
+import { useSettings } from './settings';
+import { useUi } from './ui';
+
+/* ------------------------------------------------------------------ */
+/* helpers                                                             */
+/* ------------------------------------------------------------------ */
+
+function patchChat(chats: Chat[], chatId: string, fn: (c: Chat) => Chat): Chat[] {
+  return chats.map((c) => (c.id === chatId ? fn(c) : c));
+}
+
+const saveTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function scheduleSave(chatId: string, immediate = false): void {
+  const existing = saveTimers.get(chatId);
+  if (existing) clearTimeout(existing);
+  if (immediate) {
+    saveTimers.delete(chatId);
+    void persistChat(chatId);
+    return;
+  }
+  saveTimers.set(
+    chatId,
+    setTimeout(() => {
+      saveTimers.delete(chatId);
+      void persistChat(chatId);
+    }, 350),
+  );
+}
+
+async function persistChat(chatId: string): Promise<void> {
+  const chat = useLibrary.getState().chats.find((c) => c.id === chatId);
+  if (!chat) return;
+  try {
+    await dbPut('chats', chat);
+  } catch (err) {
+    console.error('Failed to save chat', err);
+  }
+}
+
+function setMessage(chatId: string, msgId: string, fn: (m: ChatMessage) => ChatMessage): void {
+  useLibrary.setState((s) => ({
+    chats: patchChat(s.chats, chatId, (c) => ({
+      ...c,
+      updatedAt: Date.now(),
+      messages: c.messages.map((m) => (m.id === msgId ? fn(m) : m)),
+    })),
+  }));
+}
+
+function removeMessage(chatId: string, msgId: string): void {
+  useLibrary.setState((s) => ({
+    chats: patchChat(s.chats, chatId, (c) => ({ ...c, messages: c.messages.filter((m) => m.id !== msgId) })),
+  }));
+}
+
+/* ------------------------------------------------------------------ */
+/* summarize extension helpers                                         */
+/* ------------------------------------------------------------------ */
+
+interface PromptContext {
+  history: HistoryTurn[];
+  summary?: { text: string };
+  /** Live state blocks of the RPG stats / Chat tracker extensions (depth-0 injections). */
+  state?: { rpg?: string; tracker?: string };
+}
+
+/**
+ * History for the prompt. When the Summarize extension is on and the chat has a recap, every message
+ * up to and including the recap's anchor message is dropped from the history and the recap is sent
+ * instead (buildPrompt puts it right before the oldest kept message).
+ */
+function promptContext(chat: Chat, upto: ChatMessage[]): PromptContext {
+  const st = useSettings.getState();
+  const cfg = st.extensions.summarize;
+  const { kept, summary } = recapSplit({ ...chat, messages: upto }, !!cfg?.enabled);
+  const char = useLibrary.getState().cards.find((c) => c.id === chat.characterId);
+  const charName = char?.name || 'Character';
+  const userName = st.userName.trim() || 'Traveler';
+  const rpg = statsBlock('rpg', st.extensions.rpg, chat.rpg, charName, userName);
+  const tracker = statsBlock('tracker', st.extensions.tracker, chat.tracker, charName, userName);
+  return {
+    history: visibleHistory(kept),
+    summary: summary ? { text: summary } : undefined,
+    state: rpg || tracker ? { rpg: rpg || undefined, tracker: tracker || undefined } : undefined,
+  };
+}
+
+interface LegacySummary {
+  text?: string;
+  lastId?: string;
+  covered?: number;
+  updatedAt?: number;
+  stale?: boolean;
+}
+
+/** Older chats stored one `summary`; convert it to the numbered recap list on load. */
+function normalizeChatRecaps(chat: Chat): Chat {
+  const legacy = (chat as Chat & { summary?: LegacySummary }).summary;
+  if (!legacy) return chat;
+  const { summary: _drop, ...rest } = chat as Chat & { summary?: LegacySummary };
+  if (rest.recaps && rest.recaps.length > 0) return rest;
+  const text = String(legacy.text ?? '');
+  if (!text.trim() || !legacy.lastId) return rest;
+  return {
+    ...rest,
+    recaps: [
+      {
+        id: 'recap_legacy',
+        text,
+        lastId: legacy.lastId,
+        covered: Number(legacy.covered) || 0,
+        createdAt: Number(legacy.updatedAt) || Date.now(),
+        stale: !!legacy.stale,
+      },
+    ],
+  };
+}
+
+/** Edits / deletes inside the covered range mark the affected recap (and every later one) outdated. */
+function markRecapStale(chat: Chat, messageIndex: number): Chat {
+  const recaps = chat.recaps;
+  if (!recaps || recaps.length === 0 || messageIndex < 0) return chat;
+  let changed = false;
+  const next = recaps.map((r) => {
+    if (r.stale) return r;
+    const anchor = chat.messages.findIndex((m) => m.id === r.lastId);
+    if (anchor < 0 || messageIndex <= anchor) {
+      changed = true;
+      return { ...r, stale: true };
+    }
+    return r;
+  });
+  return changed ? { ...chat, recaps: next } : chat;
+}
+
+/**
+ * Messages not yet covered by the recap list, split into the next batch (to summarize now → one new
+ * numbered recap) and the newest messages kept verbatim. A stale or orphaned list is rebuilt from the
+ * oldest message instead of being extended (`rebuild` = true → the old list is replaced).
+ */
+function recapPlan(chat: Chat): {
+  toSummarize: ChatMessage[];
+  coveredSoFar: number;
+  uncovered: number;
+  keep: number;
+  previousRecaps: ChatRecap[];
+  rebuild: boolean;
+} {
+  const cfg = clampSummarize(useSettings.getState().extensions.summarize);
+  const eligible = chat.messages.filter(recapEligible);
+  const recaps = chat.recaps ?? [];
+  let start = 0;
+  let previousRecaps: ChatRecap[] = [];
+  let rebuild = false;
+  if (recaps.length > 0) {
+    const stale = recaps.some((r) => r.stale);
+    const anchor = stale ? -1 : eligible.findIndex((m) => m.id === recaps[recaps.length - 1].lastId);
+    if (anchor >= 0) {
+      start = anchor + 1;
+      previousRecaps = recaps;
+    } else {
+      rebuild = true;
+    }
+  }
+  const uncovered = eligible.slice(start);
+  const keep = Math.min(cfg.keepRecent, uncovered.length);
+  return {
+    toSummarize: uncovered.slice(0, Math.max(0, uncovered.length - keep)),
+    coveredSoFar: start,
+    uncovered: uncovered.length,
+    keep,
+    previousRecaps,
+    rebuild,
+  };
+}
+
+/**
+ * Auto mode: if the extension is enabled and more messages than `threshold` are uncovered, fold
+ * everything except the newest `keepRecent` into the recap before the reply is generated.
+ */
+async function autoSummarize(chatId: string): Promise<void> {
+  const cfg = useSettings.getState().extensions.summarize;
+  if (!cfg?.enabled || !cfg.auto) return;
+  const chat = useLibrary.getState().chats.find((c) => c.id === chatId);
+  if (!chat) return;
+  const plan = recapPlan(chat);
+  if (plan.uncovered <= clampSummarize(cfg).threshold) return;
+  await useLibrary.getState().summarizeNow({ auto: true });
+}
+
+/* ---------------- RPG stats / tracker auto update ---------------- */
+
+const statsBusy: Record<StatsKind, boolean> = { rpg: false, tracker: false };
+
+/**
+ * Asks the extension's own connection profile to refresh one kind of state (rpg | tracker) from the
+ * latest messages. Manual call (Update now) reports failures; auto mode stays silent.
+ */
+async function refreshStats(chatId: string, kind: StatsKind, opts: { auto?: boolean } = {}): Promise<boolean> {
+  if (statsBusy[kind]) return false;
+  const settings = useSettings.getState();
+  const cfg = settings.extensions[kind];
+  if (!cfg?.enabled) return false;
+  const lib = useLibrary.getState();
+  const chat = lib.chats.find((c) => c.id === chatId);
+  const char = chat ? lib.cards.find((c) => c.id === chat.characterId) : undefined;
+  if (!chat || !char) return false;
+  const userName = settings.userName.trim() || 'Traveler';
+  const transcript = statsTranscript(chat.messages, char.name, userName);
+  if (!transcript) return false;
+
+  statsBusy[kind] = true;
+  useLibrary.setState((st) => ({ statsBusy: { ...st.statsBusy, [kind]: true } }));
+  try {
+    const messages = buildStatsUpdateMessages({
+      kind,
+      cfg,
+      values: chat[kind],
+      transcript,
+      charName: char.name,
+      userName,
+    });
+    const res = await generateReply(
+      {
+        ...settings,
+        stream: false,
+        // reasoning follows Settings → Generation (some models are required to think before answering);
+        // thinking tokens count against max_tokens, so the allowance grows with the reasoning setting
+        generation: {
+          ...settings.generation,
+          temperature: 0.2,
+          topP: 0.9,
+          maxTokens: Math.min(12000, 1100 + reasoningHeadroom(settings)),
+          presencePenalty: 0,
+          frequencyPenalty: 0,
+        },
+      },
+      messages,
+      { route: settings.taskRoutes?.[kind] ?? null },
+    );
+    const { values, changed } = parseStatsUpdate(res.content, cfg.fields, chat[kind]);
+    const now = Date.now();
+    useLibrary.setState((st) => ({
+      chats: patchChat(st.chats, chatId, (c) =>
+        kind === 'rpg' ? { ...c, rpg: values, rpgUpdatedAt: now } : { ...c, tracker: values, trackerUpdatedAt: now },
+      ),
+    }));
+    scheduleSave(chatId, true);
+    if (!opts.auto && changed.length === 0) {
+      useUi.getState().toast('Nothing to update — the values already match the story.', 'info');
+    }
+    return true;
+  } catch (err) {
+    if (!opts.auto) useUi.getState().toast(`Could not update: ${errorMessage(err)}`, 'error');
+    return false;
+  } finally {
+    statsBusy[kind] = false;
+    useLibrary.setState((st) => ({ statsBusy: { ...st.statsBusy, [kind]: false } }));
+  }
+}
+
+/** Called when a reply finishes: refresh whichever of the two extensions is on with auto mode. */
+async function autoUpdateStats(chatId: string): Promise<void> {
+  const st = useSettings.getState();
+  for (const kind of ['rpg', 'tracker'] as const) {
+    const cfg = st.extensions[kind];
+    if (!cfg?.enabled || !cfg.auto) continue;
+    try {
+      await refreshStats(chatId, kind, { auto: true });
+    } catch {
+      /* automatic updates stay silent */
+    }
+  }
+}
+
+let abortController: AbortController | null = null;
+
+interface StreamOutput {
+  result: { content: string; reasoning: string };
+  stats: PromptStats;
+  presetName: string;
+  model: string;
+}
+
+async function runStream(
+  chatId: string,
+  history: HistoryTurn[],
+  handlers: { onStart?: (stats: PromptStats) => void; onContent: (full: string) => void; onReasoning: (full: string) => void },
+  extra: {
+    extraSystem?: string;
+    tailSystem?: string;
+    summary?: { text: string };
+    voice?: boolean;
+    state?: { rpg?: string; tracker?: string };
+  },
+  signal: AbortSignal,
+): Promise<StreamOutput> {
+  const settings = useSettings.getState();
+  const preset = getPreset(settings);
+  const lib = useLibrary.getState();
+  const chat = lib.chats.find((c) => c.id === chatId);
+  const char = chat ? lib.cards.find((c) => c.id === chat.characterId) : undefined;
+  if (!chat || !char) throw new Error('No active chat.');
+
+  const built = buildPrompt({
+    char,
+    history,
+    settings,
+    preset,
+    extraSystem: extra.extraSystem,
+    tailSystem: extra.tailSystem,
+    voice: extra.voice,
+    summary: extra.summary,
+    state: extra.state,
+  });
+  handlers.onStart?.(built.stats);
+
+  let content = '';
+  let reasoning = '';
+  const result = await generateReply(settings, built.messages, {
+    signal,
+    onDelta: (d) => {
+      content += d;
+      handlers.onContent(content);
+    },
+    onReasoning: (d) => {
+      reasoning += d;
+      handlers.onReasoning(reasoning);
+    },
+  });
+  return {
+    result: { content: result.content || content, reasoning: result.reasoning || reasoning },
+    stats: built.stats,
+    presetName: preset.name,
+    model: resolveTarget(settings).model || 'model',
+  };
+}
+
+/** Fills in defaults for a character that came from outside (IndexedDB, server sync, backup file). */
+function normalizeCard(c: Character): Character {
+  const base = blankCharacter();
+  return {
+    ...base,
+    ...c,
+    id: c.id || base.id,
+    lorebook: { ...emptyLorebook(), ...(c.lorebook ?? {}), entries: c.lorebook?.entries ?? [] },
+    alternateGreetings: Array.isArray(c.alternateGreetings) ? c.alternateGreetings : [],
+    tags: Array.isArray(c.tags) ? c.tags : [],
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* store                                                               */
+/* ------------------------------------------------------------------ */
+
+type GenMode = 'append' | 'regenerate' | 'continue';
+
+interface LibraryStore {
+  ready: boolean;
+  loadError: string | null;
+  cards: Character[];
+  chats: Chat[];
+  activeCharId: string | null;
+  activeChatId: string | null;
+  generating: boolean;
+  /** True while the Summarize extension is writing a recap. */
+  summarizing: boolean;
+
+  load: () => Promise<void>;
+  addCharacters: (chars: Character[]) => Promise<Character[]>;
+  updateCard: (id: string, patch: Partial<Character>, opts?: { focusGreetingTexts?: string[] }) => Promise<void>;
+  toggleFav: (id: string) => Promise<void>;
+  deleteCard: (id: string) => Promise<void>;
+  openCharacter: (charId: string) => void;
+  newChat: (charId: string, greetingIndex?: number) => Chat | null;
+  selectChat: (chatId: string) => void;
+  renameChat: (chatId: string, title: string) => void;
+  deleteChat: (chatId: string) => void;
+  clearCharacterChats: (charId: string) => Promise<void>;
+  clearAllChats: () => Promise<void>;
+
+  send: (text: string) => Promise<void>;
+  regenerate: (messageId: string) => Promise<void>;
+  swipe: (messageId: string, dir: -1 | 1) => void;
+  setSwipe: (messageId: string, index: number) => void;
+  editMessage: (messageId: string, content: string) => void;
+  deleteMessage: (messageId: string) => void;
+  deleteFrom: (messageId: string) => void;
+  continueLast: () => Promise<void>;
+  impersonate: () => Promise<void>;
+  stop: () => void;
+
+  /** Summarize extension: fold older messages into the active chat's recap. */
+  summarizeNow: (opts?: { auto?: boolean }) => Promise<boolean>;
+  clearSummary: () => void;
+
+  /** RPG stats / Chat tracker: which kind is being refreshed by the model right now. */
+  statsBusy: Record<StatsKind, boolean>;
+  /** Manual values edit from the stats HUD. */
+  setStatValue: (chatId: string, kind: StatsKind, fieldId: string, value: TrackValue) => void;
+  /** Back to the field defaults for this chat. */
+  resetStats: (chatId: string, kind: StatsKind) => void;
+  /** "Update now": let the extension's model refresh the values from the latest messages. */
+  updateStats: (chatId: string, kind: StatsKind) => Promise<boolean>;
+
+  replaceAll: (cards: Character[], chats: Chat[]) => Promise<void>;
+}
+
+export const useLibrary = create<LibraryStore>()((set, get) => {
+  /** Shared generation routine for append / regenerate / continue. */
+  async function generateInto(
+    chatId: string,
+    targetId: string,
+    mode: GenMode,
+    history: HistoryTurn[],
+    extra: {
+      extraSystem?: string;
+      tailSystem?: string;
+      summary?: { text: string };
+      voice?: boolean;
+      state?: { rpg?: string; tracker?: string };
+    } = {},
+  ): Promise<void> {
+    const chat = get().chats.find((c) => c.id === chatId);
+    const target = chat?.messages.find((m) => m.id === targetId);
+    if (!chat || !target) return;
+
+    let prevSwipes: string[] | undefined;
+    let prevIndex = 0;
+    let baseContent = '';
+
+    if (mode === 'regenerate') {
+      prevSwipes = target.swipes && target.swipes.length > 0 ? [...target.swipes] : [target.content];
+      prevIndex = target.swipes && target.swipes.length > 0 ? (target.swipeIndex ?? 0) : 0;
+      const newSwipes = [...prevSwipes, ''];
+      setMessage(chatId, targetId, (m) => ({
+        ...m,
+        swipes: newSwipes,
+        swipeIndex: newSwipes.length - 1,
+        content: '',
+        pending: true,
+        error: undefined,
+        reasoning: undefined,
+        meta: undefined,
+      }));
+    } else if (mode === 'continue') {
+      baseContent = target.content;
+      setMessage(chatId, targetId, (m) => ({ ...m, pending: true, error: undefined, reasoning: undefined }));
+    } else {
+      setMessage(chatId, targetId, (m) => ({ ...m, pending: true }));
+    }
+    scheduleSave(chatId, true);
+
+    const controller = new AbortController();
+    abortController = controller;
+    set({ generating: true });
+
+    const started = Date.now();
+    let reasoning = '';
+    let stats: PromptStats | undefined;
+    let full = '';
+    let flushedAt = 0;
+
+    const writeContent = (content: string, extraPatch: Partial<ChatMessage> = {}) => {
+      setMessage(chatId, targetId, (m) => {
+        let next: ChatMessage = { ...m, content, ...extraPatch };
+        if (mode === 'regenerate') {
+          const swipes = [...(m.swipes ?? [''])];
+          swipes[m.swipeIndex ?? swipes.length - 1] = content;
+          next = { ...next, swipes };
+        }
+        return next;
+      });
+    };
+
+    const flush = (force = false) => {
+      const now = performance.now();
+      if (!force && now - flushedAt < 45) return;
+      flushedAt = now;
+      writeContent(baseContent + full, reasoning ? { reasoning } : {});
+    };
+
+    try {
+      const out = await runStream(
+        chatId,
+        history,
+        {
+          onStart: (s) => {
+            stats = s;
+          },
+          onContent: (text) => {
+            full = text;
+            flush();
+          },
+          onReasoning: (text) => {
+            reasoning = text;
+            flush();
+          },
+        },
+        extra,
+        controller.signal,
+      );
+
+      const rawFinal = baseContent + (out.result.content || full);
+      // Formatting-fix extension (off by default): balances stray ** / * / " markers in the finished reply
+      const fixCfg = useSettings.getState().extensions.formatting;
+      const finalContent = fixCfg?.enabled ? fixFormatting(rawFinal, fixCfg).text : rawFinal;
+      const finalReasoning = out.result.reasoning || reasoning;
+      const durationMs = Date.now() - started;
+      writeContent(finalContent, {
+        pending: false,
+        error: undefined,
+        reasoning: finalReasoning || undefined,
+        meta: {
+          model: out.model,
+          preset: out.presetName,
+          promptTokens: stats?.promptTokens,
+          completionTokens: undefined,
+          durationMs,
+          lore: stats?.loreMatched.length ? stats.loreMatched : undefined,
+        },
+      });
+      set((s) => ({
+        chats: patchChat(s.chats, chatId, (c) => ({ ...c, updatedAt: Date.now() })),
+      }));
+      scheduleSave(chatId, true);
+      // RPG stats / tracker extensions: refresh the chat's values from the reply that just finished
+      void autoUpdateStats(chatId);
+    } catch (err) {
+      const aborted = isAbortError(err);
+      const partial = baseContent + full;
+
+      if (mode === 'regenerate' && prevSwipes) {
+        if (aborted && full.trim()) {
+          // Keep the partial reply as the new swipe.
+          writeContent(partial, { pending: false, reasoning: reasoning || undefined });
+        } else {
+          // Revert to the previous swipe; surface errors on the message.
+          setMessage(chatId, targetId, (m) => ({
+            ...m,
+            swipes: prevSwipes,
+            swipeIndex: prevIndex,
+            content: prevSwipes![prevIndex],
+            pending: false,
+            error: aborted ? undefined : errorMessage(err),
+            reasoning: undefined,
+          }));
+        }
+      } else if (mode === 'append' && aborted && !partial.trim()) {
+        removeMessage(chatId, targetId);
+      } else {
+        setMessage(chatId, targetId, (m) => ({
+          ...m,
+          content: partial,
+          pending: false,
+          reasoning: reasoning || undefined,
+          error: aborted ? undefined : errorMessage(err),
+        }));
+      }
+      if (!aborted) useUi.getState().toast(errorMessage(err), 'error');
+      scheduleSave(chatId, true);
+    } finally {
+      if (abortController === controller) abortController = null;
+      set({ generating: false });
+    }
+  }
+
+  return {
+    ready: false,
+    loadError: null,
+    cards: [],
+    chats: [],
+    activeCharId: null,
+    activeChatId: null,
+    generating: false,
+    summarizing: false,
+    statsBusy: { rpg: false, tracker: false },
+
+    /* ---------------- loading & cards ---------------- */
+
+    load: async () => {
+      try {
+        const [cardsRaw, chatsRaw] = await Promise.all([
+          dbGetAll<Character>('cards'),
+          dbGetAll<Chat>('chats'),
+        ]);
+        const cards: Character[] = cardsRaw.map(normalizeCard);
+        const cardIds = new Set(cards.map((c) => c.id));
+        const chats: Chat[] = chatsRaw
+          .filter((c) => cardIds.has(c.characterId))
+          .map((c) =>
+            normalizeChatRecaps({
+              ...c,
+              messages: (c.messages ?? []).map((m) => ({ ...m, pending: false })),
+            }),
+          );
+        const mostRecent = [...chats].sort((a, b) => b.updatedAt - a.updatedAt)[0];
+        set({
+          ready: true,
+          loadError: null,
+          cards,
+          chats,
+          activeCharId: mostRecent?.characterId ?? null,
+          activeChatId: mostRecent?.id ?? null,
+        });
+      } catch (err) {
+        const msg = `Could not open local storage: ${errorMessage(err)}`;
+        set({ ready: true, loadError: msg });
+        useUi.getState().toast(msg, 'error');
+      }
+    },
+
+    addCharacters: async (chars) => {
+      const now = Date.now();
+      const prepared = chars.map((c) => ({ ...c, id: c.id || uid('char'), createdAt: c.createdAt || now, updatedAt: now }));
+      for (const c of prepared) {
+        try {
+          await dbPut('cards', c);
+        } catch (err) {
+          console.error('Failed to store card', err);
+        }
+      }
+      set((s) => ({ cards: [...prepared, ...s.cards] }));
+      return prepared;
+    },
+
+    updateCard: async (id, patch, opts) => {
+      let updated: Character | null = null;
+      set((s) => ({
+        cards: s.cards.map((c) => {
+          if (c.id !== id) return c;
+          updated = { ...c, ...patch, updatedAt: Date.now() };
+          return updated;
+        }),
+      }));
+      if (updated) {
+        try {
+          await dbPut('cards', updated);
+        } catch (err) {
+          useUi.getState().toast(`Could not save character: ${errorMessage(err)}`, 'error');
+        }
+        // edited openings must reach the chats that already exist: rebuild every greeting message of
+        // this character from the card (otherwise the swipe list / openings stay stale until a new chat)
+        if ('firstMes' in patch || 'alternateGreetings' in patch) {
+          const card = updated;
+          let touched = false;
+          const chats = get().chats.map((chat) => {
+            if (chat.characterId !== id) return chat;
+            const next = syncChatGreetings(chat, card, { focusTexts: opts?.focusGreetingTexts });
+            if (!next) return chat;
+            touched = true;
+            scheduleSave(chat.id, true);
+            return next;
+          });
+          if (touched) set({ chats });
+        }
+      }
+    },
+
+    toggleFav: async (id) => {
+      const card = get().cards.find((c) => c.id === id);
+      if (card) await get().updateCard(id, { fav: !card.fav });
+    },
+
+    deleteCard: async (id) => {
+      const s = get();
+      const chatIds = s.chats.filter((c) => c.characterId === id).map((c) => c.id);
+      for (const cid of chatIds) {
+        const t = saveTimers.get(cid);
+        if (t) clearTimeout(t);
+        saveTimers.delete(cid);
+      }
+      try {
+        await dbDelete('cards', id);
+        await dbDeleteMany('chats', chatIds);
+      } catch (err) {
+        useUi.getState().toast(`Could not delete: ${errorMessage(err)}`, 'error');
+      }
+      const remainingCards = s.cards.filter((c) => c.id !== id);
+      const remainingChats = s.chats.filter((c) => c.characterId !== id);
+      let activeChatId = s.activeChatId;
+      let activeCharId = s.activeCharId;
+      if (s.activeCharId === id) {
+        const nextChar = remainingCards[0] ?? null;
+        activeCharId = nextChar?.id ?? null;
+        const nextChat = nextChar
+          ? [...remainingChats].filter((c) => c.characterId === nextChar.id).sort((a, b) => b.updatedAt - a.updatedAt)[0] ?? null
+          : null;
+        activeChatId = nextChat?.id ?? null;
+      }
+      set({ cards: remainingCards, chats: remainingChats, activeCharId, activeChatId });
+    },
+
+    /* ---------------- chats ---------------- */
+
+    openCharacter: (charId) => {
+      const s = get();
+      if (s.generating) get().stop();
+      const char = s.cards.find((c) => c.id === charId);
+      if (!char) return;
+      const latest = s.chats
+        .filter((c) => c.characterId === charId)
+        .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+      if (latest) {
+        set({ activeCharId: charId, activeChatId: latest.id });
+      } else {
+        get().newChat(charId);
+      }
+    },
+
+    newChat: (charId, greetingIndex = 0) => {
+      const s = get();
+      if (s.generating) get().stop();
+      const char = s.cards.find((c) => c.id === charId);
+      if (!char) return null;
+      const chat = createChat(char, greetingIndex);
+      set({ chats: [chat, ...s.chats], activeCharId: charId, activeChatId: chat.id });
+      scheduleSave(chat.id, true);
+      return chat;
+    },
+
+    selectChat: (chatId) => {
+      const chat = get().chats.find((c) => c.id === chatId);
+      if (!chat) return;
+      if (get().generating) get().stop();
+      set({ activeChatId: chatId, activeCharId: chat.characterId });
+    },
+
+    renameChat: (chatId, title) => {
+      const clean = title.trim() || 'New chat';
+      set((s) => ({ chats: patchChat(s.chats, chatId, (c) => ({ ...c, title: clean })) }));
+      scheduleSave(chatId, true);
+    },
+
+    deleteChat: (chatId) => {
+      const s = get();
+      const chat = s.chats.find((c) => c.id === chatId);
+      if (!chat) return;
+      if (s.activeChatId === chatId && s.generating) get().stop();
+      const t = saveTimers.get(chatId);
+      if (t) clearTimeout(t);
+      saveTimers.delete(chatId);
+      void dbDelete('chats', chatId).catch((err) => useUi.getState().toast(`Could not delete chat: ${errorMessage(err)}`, 'error'));
+      const remaining = s.chats.filter((c) => c.id !== chatId);
+      if (s.activeChatId !== chatId) {
+        set({ chats: remaining });
+        return;
+      }
+      const next = remaining.filter((c) => c.characterId === chat.characterId).sort((a, b) => b.updatedAt - a.updatedAt)[0];
+      if (next) {
+        set({ chats: remaining, activeChatId: next.id, activeCharId: next.characterId });
+      } else {
+        set({ chats: remaining, activeChatId: null });
+        get().newChat(chat.characterId);
+      }
+    },
+
+    clearCharacterChats: async (charId) => {
+      const s = get();
+      const ids = s.chats.filter((c) => c.characterId === charId).map((c) => c.id);
+      if (get().generating && ids.includes(get().activeChatId ?? '')) get().stop();
+      for (const id of ids) {
+        const t = saveTimers.get(id);
+        if (t) clearTimeout(t);
+        saveTimers.delete(id);
+      }
+      try {
+        await dbDeleteMany('chats', ids);
+      } catch (err) {
+        useUi.getState().toast(`Could not clear chats: ${errorMessage(err)}`, 'error');
+      }
+      set((st) => ({ chats: st.chats.filter((c) => c.characterId !== charId), activeChatId: null }));
+      get().newChat(charId);
+    },
+
+    clearAllChats: async () => {
+      if (get().generating) get().stop();
+      for (const t of saveTimers.values()) clearTimeout(t);
+      saveTimers.clear();
+      try {
+        await dbClear('chats');
+      } catch (err) {
+        useUi.getState().toast(`Could not clear chats: ${errorMessage(err)}`, 'error');
+      }
+      set({ chats: [], activeChatId: null });
+    },
+
+    /* ---------------- messaging ---------------- */
+
+    send: async (text) => {
+      const trimmed = text.trim();
+      const s = get();
+      if (!trimmed || s.generating) return;
+      const chat = s.chats.find((c) => c.id === s.activeChatId);
+      const char = chat ? s.cards.find((c) => c.id === chat.characterId) : undefined;
+      if (!chat || !char) return;
+
+      const now = Date.now();
+      const userMsg: ChatMessage = { id: uid('msg'), role: 'user', content: trimmed, createdAt: now };
+      const placeholder: ChatMessage = { id: uid('msg'), role: 'assistant', content: '', createdAt: now + 1, pending: true };
+      const title = chat.title && chat.title !== 'New chat' ? chat.title : truncate(trimmed, 46);
+
+      set((st) => ({
+        chats: patchChat(st.chats, chat.id, (c) => ({
+          ...c,
+          title,
+          updatedAt: now,
+          messages: [...c.messages, userMsg, placeholder],
+        })),
+      }));
+      scheduleSave(chat.id, true);
+
+      await autoSummarize(chat.id);
+      const fresh = get().chats.find((c) => c.id === chat.id) ?? chat;
+      const ctx = promptContext(fresh, fresh.messages);
+      await generateInto(chat.id, placeholder.id, 'append', ctx.history, { summary: ctx.summary, state: ctx.state });
+    },
+
+    regenerate: async (messageId) => {
+      const s = get();
+      if (s.generating) return;
+      const chat = s.chats.find((c) => c.id === s.activeChatId);
+      if (!chat) return;
+      const idx = chat.messages.findIndex((m) => m.id === messageId);
+      if (idx < 0) return;
+      const target = chat.messages[idx];
+      if (target.role !== 'assistant') return;
+      await autoSummarize(chat.id);
+      const fresh = get().chats.find((c) => c.id === chat.id) ?? chat;
+      const cutAt = fresh.messages.findIndex((m) => m.id === messageId);
+      const ctx = promptContext(fresh, cutAt >= 0 ? fresh.messages.slice(0, cutAt) : []);
+      await generateInto(chat.id, messageId, 'regenerate', ctx.history, { summary: ctx.summary, state: ctx.state });
+    },
+
+    swipe: (messageId, dir) => {
+      const s = get();
+      const chat = s.chats.find((c) => c.id === s.activeChatId);
+      if (!chat || s.generating) return;
+      const idx = chat.messages.findIndex((m) => m.id === messageId);
+      const msg = chat.messages[idx];
+      if (!msg || msg.role !== 'assistant' || msg.pending) return;
+      const count = msg.swipes?.length ?? 0;
+      const cur = msg.swipeIndex ?? 0;
+
+      // SillyTavern behaviour: swiping right past the newest swipe on the newest reply asks the
+      // model for a fresh one (a new swipe) — only ever for the character's reply. Greetings are
+      // excluded: swiping an opening at the end loops back to the first one instead (use the
+      // "New opening" button on the greeting to ask for an extra opening).
+      if (dir === 1 && cur >= count - 1 && msg.greeting !== true && idx !== 0) {
+        const newestAssistant = chat.messages.slice(idx + 1).every((m) => m.role !== 'assistant');
+        if (newestAssistant) {
+          void get().regenerate(messageId);
+          return;
+        }
+      }
+      if (count < 2) return;
+      const next = (((cur + dir) % count) + count) % count;
+      get().setSwipe(messageId, next);
+    },
+
+    setSwipe: (messageId, index) => {
+      const chatId = get().activeChatId;
+      if (!chatId) return;
+      setMessage(chatId, messageId, (m) => {
+        if (!m.swipes || m.swipes.length === 0) return m;
+        const i = Math.max(0, Math.min(m.swipes.length - 1, index));
+        return { ...m, swipeIndex: i, content: m.swipes[i] };
+      });
+      const c = get().chats.find((x) => x.id === chatId);
+      if (c) {
+        const next = markRecapStale(c, c.messages.findIndex((m) => m.id === messageId));
+        if (next !== c) set((st) => ({ chats: patchChat(st.chats, chatId, () => next) }));
+      }
+      scheduleSave(chatId, true);
+    },
+
+    editMessage: (messageId, content) => {
+      const chatId = get().activeChatId;
+      if (!chatId) return;
+      setMessage(chatId, messageId, (m) => {
+        if (m.swipes && m.swipes.length > 0) {
+          const swipes = [...m.swipes];
+          swipes[m.swipeIndex ?? 0] = content;
+          return { ...m, content, swipes };
+        }
+        return { ...m, content };
+      });
+      const c = get().chats.find((x) => x.id === chatId);
+      if (c) {
+        const next = markRecapStale(c, c.messages.findIndex((m) => m.id === messageId));
+        if (next !== c) set((st) => ({ chats: patchChat(st.chats, chatId, () => next) }));
+      }
+      scheduleSave(chatId, true);
+    },
+
+    deleteMessage: (messageId) => {
+      const chatId = get().activeChatId;
+      if (!chatId) return;
+      const before = get().chats.find((x) => x.id === chatId);
+      const idx = before ? before.messages.findIndex((m) => m.id === messageId) : -1;
+      removeMessage(chatId, messageId);
+      if (before) {
+        const next = markRecapStale(before, idx);
+        if (next !== before) set((st) => ({ chats: patchChat(st.chats, chatId, (c) => ({ ...c, recaps: next.recaps })) }));
+      }
+      scheduleSave(chatId, true);
+    },
+
+    deleteFrom: (messageId) => {
+      const chatId = get().activeChatId;
+      if (!chatId) return;
+      set((s) => ({
+        chats: patchChat(s.chats, chatId, (c) => {
+          const idx = c.messages.findIndex((m) => m.id === messageId);
+          if (idx < 0) return c;
+          const trimmed = { ...c, messages: c.messages.slice(0, idx) };
+          return markRecapStale(trimmed, idx);
+        }),
+      }));
+      scheduleSave(chatId, true);
+    },
+
+    continueLast: async () => {
+      const s = get();
+      if (s.generating) return;
+      const chat = s.chats.find((c) => c.id === s.activeChatId);
+      if (!chat) return;
+      const last = [...chat.messages].reverse().find((m) => !m.hidden);
+      if (!last || last.role !== 'assistant') {
+        useUi.getState().toast('There is no character reply to continue yet.', 'info');
+        return;
+      }
+      if (last.error && !last.content.trim()) {
+        await get().regenerate(last.id);
+        return;
+      }
+      await autoSummarize(chat.id);
+      const fresh = get().chats.find((c) => c.id === chat.id) ?? chat;
+      const ctx = promptContext(fresh, fresh.messages);
+      await generateInto(chat.id, last.id, 'continue', ctx.history, {
+        summary: ctx.summary,
+        state: ctx.state,
+        tailSystem:
+          "[Continue {{char}}'s last message exactly where it stops. Do not repeat any words already written, do not recap, and do not start a new paragraph unless the sentence needs it. Keep the same tense, voice and style.]",
+      });
+    },
+
+    impersonate: async () => {
+      const s = get();
+      if (s.generating) return;
+      const chat = s.chats.find((c) => c.id === s.activeChatId);
+      if (!chat) return;
+      await autoSummarize(chat.id);
+      const fresh = get().chats.find((c) => c.id === chat.id) ?? chat;
+      const ctx = promptContext(fresh, fresh.messages);
+      if (ctx.history.length === 0 && !ctx.summary) {
+        useUi.getState().toast('Start the story with your own message first.', 'info');
+        return;
+      }
+      const controller = new AbortController();
+      abortController = controller;
+      set({ generating: true });
+      useUi.getState().setDraft('');
+      try {
+        const out = await runStream(
+          chat.id,
+          ctx.history,
+          {
+            onContent: (full) => useUi.getState().setDraft(full.trimStart()),
+            onReasoning: () => {},
+          },
+          {
+            summary: ctx.summary,
+            state: ctx.state,
+            voice: false,
+            tailSystem:
+              "[Write {{user}}'s next message only, in first person: their words and actions, in one to three short paragraphs at most. Do not write {{char}}'s reply or reaction. Do not prefix the message with \"{{user}}:\".]",
+          },
+          controller.signal,
+        );
+        useUi.getState().setDraft(out.result.content.trim());
+      } catch (err) {
+        if (!isAbortError(err)) useUi.getState().toast(errorMessage(err), 'error');
+      } finally {
+        if (abortController === controller) abortController = null;
+        set({ generating: false });
+      }
+    },
+
+    stop: () => {
+      abortController?.abort();
+    },
+
+    /* ---------------- summarize extension ---------------- */
+
+    /* ---------------- RPG stats / chat tracker ---------------- */
+
+    setStatValue: (chatId, kind, fieldId, value) => {
+      set((st) => ({
+        chats: patchChat(st.chats, chatId, (c) => {
+          const prev = c[kind] ?? {};
+          const next = { ...prev, [fieldId]: value };
+          return kind === 'rpg' ? { ...c, rpg: next } : { ...c, tracker: next };
+        }),
+      }));
+      scheduleSave(chatId, true);
+    },
+
+    resetStats: (chatId, kind) => {
+      set((st) => ({
+        chats: patchChat(st.chats, chatId, (c) => {
+          if (kind === 'rpg') {
+            const { rpg: _r, rpgUpdatedAt: _ru, ...rest } = c;
+            return rest;
+          }
+          const { tracker: _t, trackerUpdatedAt: _tu, ...rest } = c;
+          return rest;
+        }),
+      }));
+      scheduleSave(chatId, true);
+    },
+
+    updateStats: (chatId, kind) => refreshStats(chatId, kind),
+
+    summarizeNow: async (opts = {}) => {
+      const s = get();
+      const chat = s.chats.find((c) => c.id === s.activeChatId);
+      const char = chat ? s.cards.find((c) => c.id === chat.characterId) : undefined;
+      if (!chat || !char) {
+        if (!opts.auto) useUi.getState().toast('Open a chat first — the recap belongs to the story you are reading.', 'info');
+        return false;
+      }
+      if (s.summarizing || s.generating) return false;
+      const settings = useSettings.getState();
+      const cfg = clampSummarize(settings.extensions.summarize);
+      const plan = recapPlan(chat);
+      if (plan.toSummarize.length === 0) {
+        if (!opts.auto) {
+          useUi.getState().toast(
+            plan.coveredSoFar > 0
+              ? `Nothing new to summarize — the recaps already cover ${plan.coveredSoFar} message${plan.coveredSoFar === 1 ? '' : 's'} and the newest ${plan.uncovered} stay verbatim.`
+              : `Not enough messages yet — a recap starts after ${cfg.keepRecent} messages (this chat has ${chat.messages.filter(recapEligible).length}).`,
+            'info',
+          );
+        }
+        return false;
+      }
+
+      const slice = plan.toSummarize;
+      set({ summarizing: true, generating: true });
+      try {
+        const text = await summarizeMessages(settings, {
+          charName: char.name,
+          userName: settings.userName.trim() || 'Traveler',
+          messages: slice,
+          // earlier recaps are context only (never rewritten); a stale list is rebuilt from scratch
+          previous: plan.previousRecaps.length ? recapsPromptText(plan.previousRecaps) : undefined,
+          recapCount: plan.previousRecaps.length,
+          cfg,
+        });
+        const anchorId = slice[slice.length - 1].id;
+        const now = get().chats.find((c) => c.id === chat.id);
+        if (!now || !now.messages.some((m) => m.id === anchorId)) return false;
+        const recap: ChatRecap = {
+          id: uid('recap'),
+          text,
+          lastId: anchorId,
+          covered: slice.length,
+          createdAt: Date.now(),
+        };
+        const recaps = plan.rebuild || plan.previousRecaps.length === 0 ? [recap] : [...plan.previousRecaps, recap];
+        set((st) => ({
+          chats: patchChat(st.chats, chat.id, (c) => ({ ...c, recaps })),
+        }));
+        scheduleSave(chat.id, true);
+        const total = plan.coveredSoFar + slice.length;
+        useUi.getState().toast(
+          `Recap #${recaps.length} added — covers ${slice.length} new message${slice.length === 1 ? '' : 's'} (recaps cover ${total} message${total === 1 ? '' : 's'} in ${recaps.length} part${recaps.length === 1 ? '' : 's'}).`,
+          'ok',
+        );
+        return true;
+      } catch (err) {
+        if (!isAbortError(err)) {
+          const raw = errorMessage(err);
+          const target = resolveTarget(settings, settings.taskRoutes?.summarize);
+          const thinkingSnag = /ran out of reply tokens|thinking but no reply text|empty response|empty recap/i.test(raw);
+          useUi
+            .getState()
+            .toast(
+              thinkingSnag
+                ? `Could not write the recap: the recap model (${target.connectionName} · ${target.model || 'no model'}) spent its reply budget thinking and wrote no text. Pick a non-thinking, cheap model for recaps — Settings → Extensions → Story recap → Settings → Model for recaps.`
+                : `Could not write the recap: ${raw}`,
+              'error',
+            );
+        }
+        return false;
+      } finally {
+        set({ summarizing: false, generating: false });
+      }
+    },
+
+    clearSummary: () => {
+      const chatId = get().activeChatId;
+      if (!chatId) return;
+      set((st) => ({ chats: patchChat(st.chats, chatId, (c) => ({ ...c, recaps: undefined })) }));
+      scheduleSave(chatId, true);
+    },
+
+    replaceAll: async (cardsIn, chatsIn) => {
+      if (get().generating) get().stop();
+      for (const t of saveTimers.values()) clearTimeout(t);
+      saveTimers.clear();
+      // fill in defaults for cards/chats that came from outside (server sync, backup files)
+      const cards = cardsIn.map(normalizeCard);
+      const chats: Chat[] = chatsIn.map((c) =>
+        normalizeChatRecaps({
+          ...c,
+          messages: (c.messages ?? []).map((m) => ({ ...m, pending: false })),
+        }),
+      );
+      try {
+        await dbClear('cards');
+        await dbClear('chats');
+        for (const c of cards) await dbPut('cards', c);
+        for (const c of chats) await dbPut('chats', c);
+      } catch (err) {
+        useUi.getState().toast(`Backup restore failed: ${errorMessage(err)}`, 'error');
+      }
+      const mostRecent = [...chats].sort((a, b) => b.updatedAt - a.updatedAt)[0];
+      set({
+        cards,
+        chats,
+        activeCharId: mostRecent?.characterId ?? null,
+        activeChatId: mostRecent?.id ?? null,
+      });
+    },
+  };
+});

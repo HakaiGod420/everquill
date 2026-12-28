@@ -1,0 +1,60 @@
+{
+  "name": "everquill",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Everquill — a roleplay-first, local-first, SillyTavern-compatible character chat studio (PWA) for OpenRouter and any OpenAI-compatible API",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5183",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 4173",
+    "serve": "node server.mjs",
+    "test": "vitest run",
+    "samples": "node tools/build-samples.mjs",
+    "pack": "python3 tools/pack-termux.py"
+  },
+  "dependencies": {
+    "dompurify": "^3.5.2",
+    "lucide-react": "^1.96.0",
+    "marked": "^18.4.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zustand": "^5.1.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  },
+  "license": "MIT",
+  "author": "HakaiGod (https://github.com/HakaiGod420)",
+  "homepage": "https://github.com/HakaiGod420/everquill#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/HakaiGod420/everquill.git"
+  },
+  "bugs": {
+    "url": "https://github.com/HakaiGod420/everquill/issues"
+  },
+  "keywords": [
+    "roleplay",
+    "sillytavern",
+    "ai",
+    "llm",
+    "openrouter",
+    "character-cards",
+    "pwa",
+    "react",
+    "typescript",
+    "local-first"
+  ],
+  "engines": {
+    "node": ">=20"
+  }
+}

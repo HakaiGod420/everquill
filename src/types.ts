@@ -1,0 +1,339 @@
+export type InjectRole = 'system' | 'user' | 'assistant';
+
+export type LorePosition = 'before' | 'after' | 'depth';
+
+export interface LoreEntry {
+  id: string;
+  name: string;
+  keys: string[];
+  secondaryKeys: string[];
+  content: string;
+  enabled: boolean;
+  constant: boolean;
+  selective: boolean;
+  caseSensitive: boolean;
+  insertionOrder: number;
+  position: LorePosition;
+  depth: number;
+  role: InjectRole;
+  comment?: string;
+}
+
+export interface Lorebook {
+  name: string;
+  entries: LoreEntry[];
+  scanDepth: number;
+  tokenBudget: number;
+  recursive: boolean;
+}
+
+export interface DepthPrompt {
+  prompt: string;
+  depth: number;
+  role: InjectRole;
+}
+
+export interface Character {
+  id: string;
+  name: string;
+  avatar?: string;
+  description: string;
+  personality: string;
+  scenario: string;
+  firstMes: string;
+  alternateGreetings: string[];
+  /**
+   * Texts of openings written by the AI greeting writer (internal, not exported into cards).
+   * The writer skips them as style examples so it keeps learning from the card author's own openings.
+   */
+  aiOpenings?: string[];
+  mesExample: string;
+  systemPrompt: string;
+  postHistoryInstructions: string;
+  creatorNotes: string;
+  tags: string[];
+  creator: string;
+  characterVersion: string;
+  talkativeness: string;
+  fav: boolean;
+  lorebook: Lorebook;
+  depthPrompt?: DepthPrompt;
+  source: 'png' | 'json' | 'builtin' | 'manual';
+  spec: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  /** Alternative texts for assistant messages (greetings + regenerations). content === swipes[swipeIndex]. */
+  swipes?: string[];
+  swipeIndex?: number;
+  /** True for the first message of a chat when it is the character's greeting (openings swipe instead of regenerating). */
+  greeting?: boolean;
+  createdAt: number;
+  pending?: boolean;
+  error?: string;
+  reasoning?: string;
+  hidden?: boolean;
+  meta?: {
+    model?: string;
+    preset?: string;
+    promptTokens?: number;
+    completionTokens?: number;
+    durationMs?: number;
+    lore?: string[];
+  };
+}
+
+/** One recap in a chat's numbered recap list (Story recap extension). */
+export interface ChatRecap {
+  id: string;
+  /** Recap text (sent in the prompt in place of the messages this recap covers). */
+  text: string;
+  /** id of the last message this recap covers; the recaps cover everything up to the last recap's lastId. */
+  lastId: string;
+  /** How many visible messages this recap covers (display only). */
+  covered: number;
+  createdAt: number;
+  /** Set when a covered message was edited / deleted / swiped after this recap was written. */
+  stale?: boolean;
+}
+
+export interface Chat {
+  id: string;
+  characterId: string;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+  messages: ChatMessage[];
+  /** Story recap list written by the Summarize extension — numbered 1, 2, 3 … in order. */
+  recaps?: ChatRecap[];
+  /** Per-chat values of the RPG stats extension (field id → value), see settings.extensions.rpg.fields. */
+  rpg?: Record<string, TrackValue>;
+  rpgUpdatedAt?: number;
+  /** Per-chat values of the Tracker extension (field id → value), see settings.extensions.tracker.fields. */
+  tracker?: Record<string, TrackValue>;
+  trackerUpdatedAt?: number;
+}
+
+/** Summarize extension — condenses older messages into a recap that replaces them in the prompt. */
+export interface SummarizeConfig {
+  enabled: boolean;
+  auto: boolean;
+  /** Summarize once more than this many messages are not covered by the recap. */
+  threshold: number;
+  /** Newest messages that are always sent verbatim. */
+  keepRecent: number;
+  /** Target length of the recap in words. */
+  maxWords: number;
+  /** Instruction for the summarizer model ({{char}} / {{user}} macros work). */
+  prompt: string;
+}
+
+/** Formatting-fix extension: repairs stray markdown markers in finished replies (all local). */
+export interface FormatFixConfig {
+  enabled: boolean;
+  /** Balance **bold** markers (close an unclosed one, drop a stray one). */
+  bold: boolean;
+  /** Balance *italic* markers (never touches `* item` bullet lines). */
+  italics: boolean;
+  /** Close unclosed "quotes" / “curly quotes”, drop a trailing stray one, collapse "" duplicates. */
+  quotes: boolean;
+}
+
+/** One tracked value of the Stats & Tracker extensions. */
+export type TrackKind = 'meter' | 'number' | 'text' | 'bool';
+export type TrackValue = number | string | boolean;
+
+export interface TrackField {
+  id: string;
+  label: string;
+  /** Icon key (see STAT_ICONS in src/lib/stats.ts). */
+  icon: string;
+  /** Hex colour for the bar / chip accent. */
+  color: string;
+  kind: TrackKind;
+  /** Default value for chats that don't have one yet. */
+  value: TrackValue;
+  /** meter/number range (meters default 0..100). */
+  min?: number;
+  max?: number;
+  /** number suffix/prefix, e.g. "$" or "°C". */
+  unit?: string;
+}
+
+/** Config of the RPG stats / Tracker extensions — same shape, different defaults. */
+export interface StatsExtConfig {
+  enabled: boolean;
+  /** Ask the model to refresh the values after every character reply. */
+  auto: boolean;
+  fields: TrackField[];
+  /** Instruction for the updater model ({{char}} / {{user}} work). */
+  prompt: string;
+}
+
+export interface ExtensionsConfig {
+  summarize: SummarizeConfig;
+  formatting: FormatFixConfig;
+  rpg: StatsExtConfig;
+  tracker: StatsExtConfig;
+}
+
+export interface RuleBlock {
+  id: string;
+  label: string;
+  content: string;
+  /** Revision of a library block (bumped when its default text improves; see refreshBuiltinPresets). */
+  rev?: number;
+  enabled: boolean;
+  /** Message role the block is sent as (SillyTavern-style prompt role). */
+  role: InjectRole;
+  /**
+   * 'main' = stacked with the system prompt in list order (a non-system role becomes its own message
+   * right after the system prompt, before the chat history).
+   * 'chat' = injected into the chat history at `depth` (messages from the end, 0 = after the newest one).
+   */
+  mode: 'main' | 'chat';
+  depth: number;
+}
+
+export interface AuthorNoteConfig {
+  enabled: boolean;
+  content: string;
+  depth: number;
+  role: InjectRole;
+  /** Insert the note every N messages (1 = every turn). */
+  interval: number;
+}
+
+export interface SamplingConfig {
+  temperature: number;
+  topP: number;
+  maxTokens: number;
+  presencePenalty: number;
+  frequencyPenalty: number;
+}
+
+export interface Preset {
+  id: string;
+  name: string;
+  description: string;
+  builtin?: boolean;
+  /** Revision of the built-in definition (bumped when new default rules are added; see refreshBuiltinPresets). */
+  rev?: number;
+  systemPrompt: string;
+  includeExamples: boolean;
+  lorebook: boolean;
+  blocks: RuleBlock[];
+  jailbreak: { enabled: boolean; content: string };
+  authorNote: AuthorNoteConfig;
+  sampling: SamplingConfig;
+}
+
+export interface ThemeSettings {
+  accent: string;
+  fontScale: number;
+  glow: number;
+  bubble: 'glass' | 'flat' | 'bordered';
+  chatWidth: 'narrow' | 'comfortable' | 'wide';
+  showAvatars: boolean;
+  showTimestamps: boolean;
+  showReasoning: boolean;
+  /** Left sidebar (characters list) hidden on tablet/desktop widths — re-open with the header button. */
+  sidebarHidden?: boolean;
+}
+
+export type ReasoningEffort = 'auto' | 'off' | 'minimal' | 'low' | 'medium' | 'high';
+
+/** One API endpoint: an OpenRouter key, a local server, a proxy — anything OpenAI-compatible. */
+export interface Connection {
+  id: string;
+  name: string;
+  provider: 'openrouter' | 'custom';
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+}
+
+/** Optional per-task override: which connection and (optionally) which model a job should use. */
+export interface TaskRoute {
+  /** null / undefined = follow the active chat connection. */
+  connectionId?: string | null;
+  /** '' = use the connection's own model. */
+  model?: string;
+}
+
+export interface TaskRoutes {
+  /** Story recap (Summarize extension). */
+  summarize: TaskRoute;
+  /** AI greeting writer (Greeting tab → Write a greeting with AI). */
+  greeting?: TaskRoute;
+  /** RPG stats updater extension. */
+  rpg?: TaskRoute;
+  /** Chat tracker updater extension. */
+  tracker?: TaskRoute;
+}
+
+export interface Settings {
+  /** API endpoints. The active one drives chat; task routes can borrow another (e.g. a cheap summarizer). */
+  connections: Connection[];
+  activeConnectionId: string;
+  taskRoutes: TaskRoutes;
+  stream: boolean;
+  contextTokens: number;
+  generation: SamplingConfig;
+  /** OpenRouter `reasoning.effort` control — 'auto' leaves the model default untouched. */
+  reasoningEffort: ReasoningEffort;
+  /** Cap on how many tokens a thinking model may spend on reasoning (OpenRouter `reasoning.max_tokens`). 0 = default. */
+  thinkingBudget: number;
+  /** Soft cap injected into the prompt as an extra rule ("at most N words"). */
+  maxWords: number;
+  /** Minimum share (percent) of each reply that should be {{char}} speaking in quotes. 0 = rule off. */
+  dialogueShare: number;
+  userName: string;
+  userDescription: string;
+  /** Data URL of the user's own profile picture shown beside their messages. */
+  userAvatar: string;
+  presetId: string;
+  presets: Preset[];
+  /** Optional add-ons — everything off by default. */
+  extensions: ExtensionsConfig;
+  enterToSend: boolean;
+  autoScroll: boolean;
+  theme: ThemeSettings;
+}
+
+export interface PromptMessage {
+  role: 'system' | 'user' | 'assistant';
+  content: string;
+}
+
+export interface PromptStats {
+  promptTokens: number;
+  systemTokens: number;
+  historyKept: number;
+  historyTotal: number;
+  dropped: number;
+  loreMatched: string[];
+  injections: number;
+  budget: number;
+}
+
+export interface ModelInfo {
+  id: string;
+  name: string;
+  context?: number;
+  promptPrice?: string;
+  completionPrice?: string;
+  modalities?: string;
+}
+
+export interface GeneratedResult {
+  content: string;
+  reasoning: string;
+  finishReason: string | null;
+  usage?: { promptTokens?: number; completionTokens?: number };
+}
