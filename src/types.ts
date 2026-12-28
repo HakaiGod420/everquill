@@ -163,6 +163,10 @@ export interface ChatMessage {
   innerSwipes?: (InnerSelfMessageData | null)[];
   /** Reply finished but is held behind a loading animation while inner selves are written. */
   revealing?: boolean;
+  /** Private thoughts of the character for the current swipe (Thoughts extension). */
+  thoughts?: string;
+  /** Per-swipe thoughts (parallel to `swipes`); `thoughts` mirrors the current swipe. */
+  thoughtsSwipes?: (string | null)[];
   meta?: {
     model?: string;
     preset?: string;
@@ -266,6 +270,16 @@ export interface ExtensionsConfig {
   rpg: StatsExtConfig;
   tracker: StatsExtConfig;
   innerSelf: InnerSelfConfig;
+  thoughts: ThoughtsConfig;
+}
+
+/** Thoughts extension config: a short private thought bubble under every reply. */
+export interface ThoughtsConfig {
+  enabled: boolean;
+  /** Hard word cap for each thought (default 100). */
+  maxWords: number;
+  /** Editable writer instruction ({maxWords}, {{char}} and {{user}} are substituted). */
+  prompt: string;
 }
 
 export interface RuleBlock {
@@ -367,6 +381,8 @@ export interface TaskRoutes {
   world?: TaskRoute;
   /** Inner selves writer (Inner selves extension). */
   inner?: TaskRoute;
+  /** Silent private-thoughts writer (Thoughts extension). */
+  thoughts?: TaskRoute;
 }
 
 /**

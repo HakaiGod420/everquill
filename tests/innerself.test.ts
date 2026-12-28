@@ -89,6 +89,20 @@ describe('inner selves — definitions & defaults', () => {
     expect(DEFAULT_INNER_PROMPT).toMatch(/never its id/i);
   });
 
+  it('the prompt makes inner selves interactive: they talk TO the character and the character answers', () => {
+    expect(DEFAULT_INNER_PROMPT).toMatch(/HOW THEY INTERACT/i);
+    expect(DEFAULT_INNER_PROMPT).toMatch(/NOT a narrator/i);
+    expect(DEFAULT_INNER_PROMPT).toMatch(/detached observer/i);
+    expect(DEFAULT_INNER_PROMPT).toMatch(/second person, direct address/i);
+    expect(DEFAULT_INNER_PROMPT).toMatch(/two-way exchange/i);
+    expect(DEFAULT_INNER_PROMPT).toMatch(/monologue from the inner self with no answer/i);
+    expect(DEFAULT_INNER_PROMPT).toMatch(/\{\{mind\}\} thought back/i);
+    // the old rewrite prompt counts as legacy so saved settings pick the interactive one up
+    expect(LEGACY_INNER_PROMPTS.length).toBeGreaterThanOrEqual(2);
+    expect(LEGACY_INNER_PROMPTS.every((p) => p.trim().length > 0)).toBe(true);
+    expect(LEGACY_INNER_PROMPTS).not.toContain(DEFAULT_INNER_PROMPT);
+  });
+
   it('recognises the older writer prompt as legacy (so saved settings upgrade)', () => {
     expect(LEGACY_INNER_PROMPTS.length).toBeGreaterThan(0);
     expect(isLegacyInnerPrompt(LEGACY_INNER_PROMPTS[0])).toBe(true);

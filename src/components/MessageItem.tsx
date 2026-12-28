@@ -102,6 +102,29 @@ function InnerBubble({ post }: { post: InnerSelfPost }) {
   );
 }
 
+/** The character's private thoughts (Thoughts extension): a soft, dreamy bubble under the reply. */
+function ThoughtsBubble({ charName, text }: { charName: string; text: string }) {
+  return (
+    <div className="anim-rise mt-2 flex" data-testid="thought-bubble">
+      <div className="relative max-w-full rounded-2xl rounded-tl-md border border-violet-300/20 bg-gradient-to-br from-violet-400/[0.14] via-fuchsia-400/[0.05] to-transparent px-3.5 py-2.5">
+        <span
+          aria-hidden
+          className="absolute -top-1.5 left-2.5 grid grid-cols-2 gap-0.5 opacity-60"
+        >
+          <i className="col-span-2 h-1.5 w-1.5 rounded-full bg-violet-200/60" />
+          <i className="h-1 w-1 rounded-full bg-violet-200/50" />
+          <i className="h-1 w-1 rounded-full bg-violet-200/35" />
+        </span>
+        <div className="mb-1 flex items-center gap-1.5 text-[10px] font-semibold tracking-wider text-violet-200/85 uppercase">
+          <Brain size={11} /> {charName}’s thoughts
+          <span className="ml-auto pl-3 font-normal tracking-normal text-zinc-600 normal-case">private</span>
+        </div>
+        <p className="text-[12.5px] leading-relaxed text-zinc-300 italic">{text}</p>
+      </div>
+    </div>
+  );
+}
+
 /** Embedded images (markdown or <img> inside card text) open in the lightbox when tapped. */
 function enlargeEmbeddedImage(e: React.MouseEvent<HTMLDivElement>): void {
   const el = e.target as HTMLElement | null;
@@ -493,6 +516,7 @@ export function MessageItem({
             )}
           </div>
         )}
+        {!msg.revealing && !streaming && msg.thoughts?.trim() && <ThoughtsBubble charName={char.name} text={msg.thoughts} />}
         {!msg.revealing && !hasInlineInner && msg.inner && msg.inner.posts.length > 0 && (
           <div className="anim-rise mt-2 space-y-1.5" data-testid="inner-bubbles">
             {msg.inner.posts.map((p, i) => (

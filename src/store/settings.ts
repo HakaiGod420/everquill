@@ -6,6 +6,7 @@ import { DEFAULT_SUMMARIZE, DEFAULT_SUMMARIZE_PROMPT, isLegacySummarizePrompt } 
 import { DEFAULT_FORMAT_FIX } from '../lib/formatfix';
 import { DEFAULT_RPG, DEFAULT_TRACKER, isLegacyStatsPrompt, normalizeClock } from '../lib/stats';
 import { DEFAULT_INNER_PROMPT, DEFAULT_INNER_SELF_CONFIG, isLegacyInnerPrompt } from '../lib/innerself';
+import { DEFAULT_THOUGHTS } from '../lib/thoughts';
 
 export const SETTINGS_KEY = 'everquill.settings.v1';
 
@@ -105,6 +106,7 @@ export function migrateConnections(
       preset: routeOf(p.taskRoutes?.preset),
       world: routeOf(p.taskRoutes?.world),
       inner: routeOf(p.taskRoutes?.inner),
+      thoughts: routeOf(p.taskRoutes?.thoughts),
     },
   };
 }
@@ -205,6 +207,15 @@ export function mergePersistedSettings(current: Settings, p: Partial<Settings> &
           : {}),
       },
       tracker: mergeStatsConfig(DEFAULT_TRACKER, current.extensions.tracker, p.extensions?.tracker),
+      thoughts: {
+        ...DEFAULT_THOUGHTS,
+        ...current.extensions.thoughts,
+        ...(p.extensions?.thoughts ?? {}),
+        maxWords: (() => {
+          const v = Number(p.extensions?.thoughts?.maxWords ?? current.extensions.thoughts?.maxWords ?? DEFAULT_THOUGHTS.maxWords);
+          return Number.isFinite(v) ? Math.max(15, Math.min(400, Math.round(v))) : DEFAULT_THOUGHTS.maxWords;
+        })(),
+      },
     },
     thinkingBudget:
       typeof p.thinkingBudget === 'number' && Number.isFinite(p.thinkingBudget)
@@ -276,6 +287,7 @@ export const useSettings = create<SettingsStore>()(
           preset: clearIfDeleted(s.taskRoutes.preset ?? empty),
           world: clearIfDeleted(s.taskRoutes.world ?? empty),
           inner: clearIfDeleted(s.taskRoutes.inner ?? empty),
+          thoughts: clearIfDeleted(s.taskRoutes.thoughts ?? empty),
         };
         set({ connections, activeConnectionId, taskRoutes });
       },

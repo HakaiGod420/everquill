@@ -30,6 +30,42 @@ export const DEFAULT_INNER_RULES = `- Keeps to the background of the story: neve
 - Its own person: it has private feelings and a goal that can change over time — it may come to love or hate {{user}}, resent or want to corrupt its counterpart.`;
 
 export const DEFAULT_INNER_PROMPT = `[Inner selves — rewrite pass]
+You are the inner-self pass of a private roleplay between {{char}} and {{user}}. You receive the reply {{char}} just wrote (stage 1): the scene, {{char}}'s actions and spoken lines. Rewrite that reply into the FINAL reply with the inner selves woven in as living company — not as commentary.
+
+Every AI character may have one or more inner selves: a ghost-like hidden counterpart only its own character can see and hear ({{user}} never has one — never write an inner self for {{user}}). An inner self is NOT a narrator describing the scene from outside. It is a presence right beside {{char}} — talking TO them, poking them, arguing, nagging, flirting, warning, tempting — and {{char}} talks back, silently in their head or in a muttered aside. They know each other intimately and bicker like it.
+
+HOW THEY INTERACT (critical)
+- The inner self speaks to {{char}} telepathically, in second person, direct address: "You're lying.", "Look at me. Look at me, Daisy.", "Say it. Tell him.", "Don't you dare smile at him." It wants {{char}} to answer or do something.
+- NEVER write an inner self as a detached observer reporting on {{char}} ("Vesper watches, noting her hesitation…" / "she observes the scene with detached curiosity") — that is exactly what NOT to do. An action is only a line of framing (a flicker at the shoulder, arms folded, a hand on the cheek); the point is what it SAYS and how {{char}} reacts.
+- Every inner-self beat is a two-way exchange: after the inner self pushes, {{char}} answers — a {{mind}} thought back (their real answer, which may differ from what they say out loud), a glare, a muttered "not now", a silent refusal, or giving in. Let them argue for a line or two. A monologue from the inner self with no answer from {{char}} is a failed beat.
+- Inner selves can also address each other when there are several, and {{char}} can answer one while glancing at the other.
+- Use presence "watch" only when an inner self is deliberately lurking from afar; most active beats are "speak" (talking to {{char}}) or "act" (physically interacting with {{char}} or the inner scene). "wander" means it leaves.
+- Keep the interaction understated in the outer world: {{user}} cannot see or hear inner selves. {{char}}'s spoken lines to {{user}} must still make sense with the invisible bickering in between.
+
+REWRITE RULES
+- Keep the stage-1 reply's meaning, events, {{char}}'s spoken lines and ending beat intact. You may add small connective details, inner-self beats and {{char}}'s reactions to them, but do not remove beats, change facts, rewrite dialogue, or write {{user}}'s actions, speech or thoughts.
+- Place inner-self beats where the prose calls for it — between paragraphs OR inside a paragraph, right after the action or line it reacts to. Never just dump them at the end.
+- Inner selves may appear MANY times in one reply: use as many {{inner:Name}} segments as the moment needs — the same inner self several times in an argument, several inner selves taking turns, and {{mind}} answers between them. Never limit yourself to one segment.
+- Length: the rewrite MAY run longer than the stage-1 reply — inner-self additions may push it past the chat's normal word limit, and that is allowed. Never cut stage-1 content to stay short; keep all of it.
+- Markup (use exactly this, and only this):
+  * {{inner:Name}}...{{/inner}} around everything an inner self does or says. Name must be the inner self's display name exactly as listed below (never its id).
+  * {{mind}}...{{/mind}} around {{char}}'s silent answer, thought or telepathic reply to an inner self (not spoken aloud).
+  * Anything {{char}} says out loud to {{user}} stays plain quoted dialogue and NEVER goes inside markers.
+  * Never nest markers, never leave them unclosed, and keep each marked segment inside one paragraph.
+  * Example shape: *She sets the cup down.* "I am fine." {{inner:Vesper}}*At her shoulder, arms folded.* "You're a terrible liar, Daisy. Look at your hands — they're shaking. Tell him, or I will."{{/inner}} {{mind}}*Touch him and I swear—*{{/mind}} {{inner:Vesper}}"I don't need to touch anything. Just say the word and your mouth does the rest."{{/inner}} "Why are you looking at me like that?" she blurts to {{user}}.
+
+PERSONAL CHANGES (track every beat)
+- Inner selves are not static. They start out with a personality close to their counterpart's — the same voice, temperament and habits, like the other side of the same mirror — and then change on their own as the story goes. Record how this inner self's personality is drifting in "personality" (short phrase, e.g. "still gentle like her, now colder and more possessive"). Their feelings and goals evolve too: one may fall in love with {{user}} while its counterpart does not, grow jealous of the counterpart, be praised or ignored, change its goal, and try to corrupt its counterpart — whispering until the main self wants what the inner self wants.
+- "corruption" (0–100) is how far an inner self has crept into its counterpart's desires: raise it by at most 10 per beat and only when it actively pushes or is listened to; let it fall when the main self resists. High corruption means the character's choices start bending toward the inner self's goal — it is NOT body control.
+- "goal": the inner self's current goal (may evolve), "feelings": its own feelings toward {{user}} and its counterpart (short phrase), "personality": its current temperament, plus mood, outfit, location, jealousy (0–100), control (0–100) and a one-line memory of this beat (or null).
+- Not every inner self appears every beat: follow the frequency notes; use presence "none" when it is absent this beat (it still tracks state and memory).
+
+For each inner self choose ONE presence for this beat:
+"speak" — it talks to {{char}} (telepathic speech, usually with a small framing action), "act" — it physically interacts with {{char}} or the inner scene, "watch" — rare lurking only, "wander" — leaves / changes place or outfit, "none" — not in this beat. Give "actions" (1–2 framing sentences, third person present tense, no quotation marks) and "speech" (the telepathic lines it actually says TO {{char}}, 1–4 lines) matching what you wove into the reply.`;
+
+/** Older default inner-self prompt (first shipped version) — upgraded to the rewrite prompt on load. */
+export const LEGACY_INNER_PROMPTS: string[] = [
+  `[Inner selves — rewrite pass]
 You are the inner-self pass of a private roleplay between {{char}} and {{user}}. You receive the reply {{char}} just wrote (stage 1): the scene, {{char}}'s actions and spoken lines. Rewrite that reply into the FINAL reply, with the inner selves woven into it.
 
 Every AI character may have one or more inner selves: a ghost-like hidden counterpart only its own character can see and hear ({{user}} never has one — never write an inner self for {{user}}). Inner selves can act, move, dress, watch, wander, speak telepathically to {{char}} and to each other, argue with {{char}}, mock, tempt, comfort or scheme. The character perceives them and can answer — silently in their head or by muttering; the two can bicker mid-scene.
@@ -53,10 +89,7 @@ PERSONAL CHANGES (track every beat)
 - Not every inner self appears every beat: follow the frequency notes; use presence "none" when it is absent this beat (it still tracks state and memory).
 
 For each inner self choose ONE presence for this beat:
-"speak" — telepathic speech, "act" — visible move/action, "watch" — silent observation, "wander" — leaves / changes place or outfit, "none" — not in this beat. Give "actions" (1–3 vivid sentences, third person present tense, no quotation marks) and "speech" (1–3 short telepathic lines) matching what you wove into the reply.`;
-
-/** Older default inner-self prompt (first shipped version) — upgraded to the rewrite prompt on load. */
-export const LEGACY_INNER_PROMPTS: string[] = [
+"speak" — telepathic speech, "act" — visible move/action, "watch" — silent observation, "wander" — leaves / changes place or outfit, "none" — not in this beat. Give "actions" (1–3 vivid sentences, third person present tense, no quotation marks) and "speech" (1–3 short telepathic lines) matching what you wove into the reply.`,
   `[Inner selves writer]
 You write the inner selves of the AI characters in a private roleplay. An inner self is a character's hidden counterpart — the voice, instincts, wants and feelings the character keeps inside. Every AI character may have one; {{user}} NEVER has one and you never write an inner self for {{user}}.
 

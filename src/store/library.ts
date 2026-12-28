@@ -17,6 +17,7 @@ import {
 } from '../lib/stats';
 import { errorMessage, isAbortError, truncate, uid } from '../lib/util';
 import { effectiveInnerSelves, generateInner, rollInnerAppearance, stateBeforeMessage } from '../lib/innerself';
+import { generateThoughts, thoughtsInputFrom } from '../lib/thoughts';
 import type { InnerSelfMessageData, InnerSelfState } from '../types';
 import { useSettings } from './settings';
 import { useUi } from './ui';
@@ -328,6 +329,66 @@ function attachInner(chatId: string, msgId: string, data: InnerSelfMessageData):
   scheduleSave(chatId, true);
 }
 
+/** Per-swipe thoughts aligned with a message's swipes (legacy `thoughts` belongs to the current swipe). */
+function thoughtsArrayFor(msg: ChatMessage, len: number): (string | null)[] {
+  const cur = msg.swipeIndex ?? 0;
+  return Array.from({ length: len }, (_, i) => msg.thoughtsSwipes?.[i] ?? (msg.thoughts && i === cur ? msg.thoughts : null));
+}
+
+/** Attaches private thoughts to a reply (skips if a newer generation or a different swipe replaced it). */
+function attachThoughts(chatId: string, msgId: string, text: string, expectedReply: string): void {
+  setMessage(chatId, msgId, (m) => {
+    if (m.pending) return m;
+    const current = m.swipes && m.swipes.length > 0 ? (m.swipes[m.swipeIndex ?? 0] ?? '') : m.content;
+    if (current !== expectedReply) return m; // the reply changed meanwhile (regenerate / swipe) — drop stale thoughts
+    const next: ChatMessage = { ...m, thoughts: text };
+    if (Array.isArray(m.thoughtsSwipes) || (m.swipes && m.swipes.length > 0)) {
+      const len = Math.max(m.swipes?.length ?? 1, 1);
+      const arr = thoughtsArrayFor(m, len);
+      arr[Math.max(0, Math.min(len - 1, m.swipeIndex ?? 0))] = text;
+      next.thoughtsSwipes = arr;
+    }
+    return next;
+  });
+  useLibrary.setState((s) => ({ chats: patchChat(s.chats, chatId, (c) => ({ ...c, updatedAt: Date.now() })) }));
+  scheduleSave(chatId, true);
+}
+
+/**
+ * Thoughts extension: silently write {{char}}'s private thoughts for the reply that just settled
+ * (uses the card + the user's persona profile). Best-effort: any failure leaves no bubble.
+ */
+async function writeThoughtsFor(chatId: string, msgId: string): Promise<void> {
+  try {
+    const settings = useSettings.getState();
+    const cfg = settings.extensions.thoughts;
+    if (!cfg?.enabled) return;
+    const chat = useLibrary.getState().chats.find((c) => c.id === chatId);
+    const msg = chat?.messages.find((m) => m.id === msgId);
+    const char = chat ? useLibrary.getState().cards.find((c) => c.id === chat.characterId) : undefined;
+    if (!chat || !msg || !char || msg.pending || msg.revealing) return;
+    const idx = chat.messages.findIndex((m) => m.id === msgId);
+    const reply = msg.swipes && msg.swipes.length > 0 ? (msg.swipes[msg.swipeIndex ?? 0] ?? '') : msg.content;
+    if (!reply.trim()) return;
+    const earlier = chat.messages.slice(0, idx < 0 ? undefined : idx).filter((m) => !m.hidden && !m.pending && m.content.trim());
+    const history = statsTranscript(earlier, char.name, settings.userName.trim() || 'Traveler', 6);
+    const text = await generateThoughts(
+      settings,
+      thoughtsInputFrom(
+        char,
+        settings.userName.trim() || 'Traveler',
+        settings.userDescription ?? '',
+        history,
+        reply,
+        cfg,
+      ),
+    );
+    attachThoughts(chatId, msgId, text, reply);
+  } catch {
+    /* thoughts are optional — stay silent on failure */
+  }
+}
+
 /** In-flight inner passes by message id (so "Show now" can cancel the rewrite). */
 const innerAborts = new Map<string, AbortController>();
 
@@ -528,6 +589,7 @@ export const useLibrary = create<LibraryStore>()((set, get) => {
 
     let prevSwipes: string[] | undefined;
     let prevInnerSwipes: (InnerSelfMessageData | null)[] | undefined;
+    let prevThoughtsSwipes: (string | null)[] | undefined;
     let prevIndex = 0;
     let baseContent = '';
     // inner-self state as it stood before this message (a regenerate / swipe rolls back to this)
@@ -545,14 +607,18 @@ export const useLibrary = create<LibraryStore>()((set, get) => {
       prevSwipes = target.swipes && target.swipes.length > 0 ? [...target.swipes] : [target.content];
       prevIndex = target.swipes && target.swipes.length > 0 ? (target.swipeIndex ?? 0) : 0;
       prevInnerSwipes = innerArrayFor(target, prevSwipes.length);
+      prevThoughtsSwipes = thoughtsArrayFor(target, prevSwipes.length);
       const newSwipes = [...prevSwipes, ''];
       const newInnerSwipes = [...prevInnerSwipes, null];
+      const newThoughtsSwipes = [...prevThoughtsSwipes, null];
       setMessage(chatId, targetId, (m) => ({
         ...m,
         swipes: newSwipes,
         swipeIndex: newSwipes.length - 1,
         innerSwipes: newInnerSwipes,
         inner: undefined,
+        thoughtsSwipes: newThoughtsSwipes,
+        thoughts: undefined,
         revealing: false,
         content: '',
         pending: true,
@@ -652,11 +718,15 @@ export const useLibrary = create<LibraryStore>()((set, get) => {
         const freshChat = get().chats.find((c) => c.id === chatId);
         const earlier = (freshChat?.messages ?? []).filter((m) => m.id !== targetId && !m.hidden && !m.pending);
         const historyText = statsTranscript(earlier, innerCharStart.name, settingsNow.userName.trim() || 'Traveler', 6);
+        // thoughts wait for the inner rewrite so they react to the final text
         void finalizeInner(chatId, targetId, chat.characterId, {
           prior: innerPrior,
           reply: finalContent,
           historyText,
-        });
+        }).then(() => writeThoughtsFor(chatId, targetId));
+      } else {
+        // Thoughts extension: silently write private thoughts for the finished reply
+        void writeThoughtsFor(chatId, targetId);
       }
     } catch (err) {
       const aborted = isAbortError(err);
@@ -674,6 +744,8 @@ export const useLibrary = create<LibraryStore>()((set, get) => {
             swipeIndex: prevIndex,
             innerSwipes: prevInnerSwipes,
             inner: prevInnerSwipes?.[prevIndex] ?? undefined,
+            thoughtsSwipes: prevThoughtsSwipes,
+            thoughts: prevThoughtsSwipes?.[prevIndex] ?? undefined,
             revealing: false,
             content: prevSwipes![prevIndex],
             pending: false,
@@ -999,9 +1071,10 @@ export const useLibrary = create<LibraryStore>()((set, get) => {
       setMessage(chatId, messageId, (m) => {
         if (!m.swipes || m.swipes.length === 0) return m;
         const i = Math.max(0, Math.min(m.swipes.length - 1, index));
-        // inner selves belong to the swipe: switch to that swipe's snapshot (or none for an unswiped reply)
+        // inner selves and thoughts belong to the swipe: switch to that swipe's snapshot (or none for an unswiped reply)
         const inner = m.innerSwipes ? (m.innerSwipes[i] ?? undefined) : m.inner;
-        return { ...m, swipeIndex: i, content: m.swipes[i], inner, revealing: false };
+        const thoughts = m.thoughtsSwipes ? (m.thoughtsSwipes[i] ?? undefined) : m.thoughts;
+        return { ...m, swipeIndex: i, content: m.swipes[i], inner, thoughts, revealing: false };
       });
       const c = get().chats.find((x) => x.id === chatId);
       if (c) {

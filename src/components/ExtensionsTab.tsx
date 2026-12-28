@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { BookOpen, ChevronDown, Ghost, Heart, Loader2, MapPin, Plus, Puzzle, RotateCcw, Settings2, Sparkles, Trash2, Wand2 } from 'lucide-react';
-import type { FormatFixConfig, InnerSelfConfig, StatsExtConfig, SummarizeConfig, TaskRoute, TrackField, TrackKind } from '../types';
+import { BookOpen, Brain, ChevronDown, Ghost, Heart, Loader2, MapPin, Plus, Puzzle, RotateCcw, Settings2, Sparkles, Trash2, Wand2 } from 'lucide-react';
+import type { FormatFixConfig, InnerSelfConfig, StatsExtConfig, SummarizeConfig, TaskRoute, ThoughtsConfig, TrackField, TrackKind } from '../types';
 import { DEFAULT_SUMMARIZE_PROMPT, SUMMARIZE_LIMITS, activeRecaps, recapEligible } from '../lib/summarize';
 import { DEFAULT_INNER_PROMPT, DEFAULT_INNER_SELF_CONFIG } from '../lib/innerself';
+import { DEFAULT_THOUGHTS, DEFAULT_THOUGHTS_PROMPT } from '../lib/thoughts';
 import { activeConnection, resolveTarget } from '../lib/llm';
 import {
   DEFAULT_RPG,
@@ -908,6 +909,123 @@ function InnerSelfCard() {
   );
 }
 
+function ThoughtsCard() {
+  const s = useSettings();
+  const cfg = s.extensions.thoughts ?? DEFAULT_THOUGHTS;
+  const upd = (patch: Partial<ThoughtsConfig>) => s.updateExtension('thoughts', patch);
+  const route: TaskRoute = s.taskRoutes?.thoughts ?? { connectionId: null, model: '' };
+  const target = resolveTarget(s, route);
+  const [open, setOpen] = useState(false);
+  const summaryLine = `${target.connectionName} · ${target.model || 'no model'} · max ${cfg.maxWords} words`;
+  const words = Math.max(15, Math.min(400, Math.round(Number(cfg.maxWords) || 100)));
+
+  return (
+    <section
+      className={cx(
+        'rounded-3xl border p-4 transition-colors sm:p-5',
+        cfg.enabled
+          ? 'border-[color-mix(in_srgb,var(--accent)_38%,transparent)] bg-[color-mix(in_srgb,var(--accent)_7%,rgba(255,255,255,0.02))]'
+          : 'border-white/[0.07] bg-white/[0.03]',
+      )}
+    >
+      <div className="flex items-center gap-3">
+        <span
+          className={cx(
+            'grid h-11 w-11 shrink-0 place-items-center rounded-2xl transition-colors',
+            cfg.enabled ? 'gradient-accent glow-accent text-white' : 'bg-white/[0.06] text-zinc-300',
+          )}
+        >
+          <Brain size={19} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <h4 className="truncate text-[15px] leading-tight font-semibold text-zinc-50">Thoughts</h4>
+            <Pill>Inner monologue</Pill>
+          </div>
+          <div className="mt-0.5 text-[11.5px] text-zinc-500">
+            {cfg.enabled ? `On · a private thought bubble after each reply (max ${words} words)` : 'Off · no thought bubbles'}
+          </div>
+        </div>
+        <Switch checked={cfg.enabled} onChange={(v) => upd({ enabled: v })} label="Enable thoughts extension" />
+      </div>
+
+      <p className="mt-3 text-[12px] leading-relaxed text-zinc-400">
+        A short, private thought bubble under every reply — what {'{{char}}'} is really thinking right now, in their own
+        voice. Written silently in a small second call after the reply (it never blocks the answer and never changes it),
+        using the character card and your persona profile, capped at {words} words. Any failure simply leaves the bubble out.
+      </p>
+
+      {cfg.enabled && (
+        <>
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-label="Thoughts settings"
+            onClick={() => setOpen((v) => !v)}
+            className="tap-highlight mt-4 flex w-full items-center gap-2 rounded-2xl border border-white/[0.06] bg-black/20 px-3.5 py-2.5 text-left text-[12.5px] font-medium text-zinc-200 transition hover:bg-white/[0.04]"
+          >
+            <Settings2 size={14} className="shrink-0 text-zinc-400" />
+            <span>Settings</span>
+            <span className="ml-auto shrink-0 text-[11px] font-normal text-zinc-500">{open ? 'Hide' : 'Show'}</span>
+            <ChevronDown size={15} className={cx('shrink-0 text-zinc-500 transition', open && 'rotate-180')} />
+          </button>
+          {!open && <p className="mt-1.5 px-1 text-[11px] leading-relaxed text-zinc-500">{summaryLine}</p>}
+
+          {open && (
+            <div className="anim-rise mt-3 space-y-3">
+              <RoutePicker task="thoughts" title="Thoughts" />
+
+              <div className={ROW}>
+                <div className="min-w-0">
+                  <div className="text-[13.5px] text-zinc-200">Max words per thought</div>
+                  <div className="mt-0.5 text-[11.5px] leading-snug text-zinc-500">
+                    Hard cap — a longer answer is cut at the word limit. Default 100.
+                  </div>
+                </div>
+                <NumInput
+                  ariaLabel="Thoughts max words"
+                  className="w-24"
+                  min={15}
+                  max={400}
+                  step={5}
+                  value={words}
+                  onCommit={(v) => upd({ maxWords: Math.max(15, Math.min(400, Math.round(v))) })}
+                />
+              </div>
+
+              <div className="space-y-2 rounded-2xl border border-white/[0.06] bg-black/25 px-3 py-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[13px] font-medium text-zinc-200">Prompt</span>
+                  {cfg.prompt !== DEFAULT_THOUGHTS_PROMPT && (
+                    <button
+                      type="button"
+                      onClick={() => upd({ prompt: DEFAULT_THOUGHTS_PROMPT })}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-lg px-1.5 py-1 text-[11px] text-zinc-400 hover:text-white"
+                    >
+                      <RotateCcw size={12} /> Reset prompt
+                    </button>
+                  )}
+                </div>
+                <p className="text-[11px] leading-relaxed text-zinc-500">
+                  {'{{char}}'} and {'{{user}}'} are replaced with the names; {'{maxWords}'} with the cap above. The
+                  character profile, your persona profile, the recent scene and the reply are sent automatically.
+                </p>
+                <textarea
+                  aria-label="Thoughts prompt"
+                  className={`${textareaCls} font-mono text-[12px] leading-relaxed`}
+                  rows={10}
+                  value={cfg.prompt}
+                  onChange={(e) => upd({ prompt: e.target.value })}
+                />
+              </div>
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
 function StatsCard({ kind }: { kind: StatsKind }) {
   const s = useSettings();
   const cfg = s.extensions[kind] ?? (kind === 'rpg' ? DEFAULT_RPG : DEFAULT_TRACKER);
@@ -1125,6 +1243,8 @@ export function ExtensionsTab() {
 
       <InnerSelfCard />
 
+      <ThoughtsCard />
+
       <StatsCard kind="rpg" />
 
       <StatsCard kind="tracker" />
@@ -1137,7 +1257,7 @@ export function ExtensionsTab() {
           <div className="text-[12.5px] text-zinc-300">More add-ons will live here</div>
           <p className="mt-0.5 text-[11.5px] leading-relaxed text-zinc-500">
             Each one is a self-contained card: a switch, a one-line summary and its settings folded away so a long
-            list stays readable. Story recap, Formatting fix, RPG stats and the Chat tracker are here — they change
+            list stays readable. Story recap, Formatting fix, Inner selves, Thoughts, RPG stats and the Chat tracker are here — they change
             what gets sent to the model, how a reply is tidied, or keep per-chat state, never your saved messages.
           </p>
         </div>
