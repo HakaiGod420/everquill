@@ -51,6 +51,60 @@ export const BLOCK_LIBRARY: BlockDef[] = [
       "[Voice balance — strict]\nAt least half of every reply — by word count — must be {{char}} speaking out loud in double quotes. Write several separate spoken lines (answers, questions, teasing, hesitations, pushback, things half-said), each doing real work in the scene. Narration may only frame them: a line of action or description between spoken lines is fine; a reply made mostly of action and scenery is not. If the beat could be answered with speech, {{char}} says it in quotes — open the reply with dialogue or with one short action line followed immediately by dialogue. Never end a reply with {{char}} silent.",
   },
   {
+    id: 'asterisk-format',
+    label: 'Asterisk action & quoted dialogue',
+    content:
+      "[Asterisk & dialogue convention]\nEverything that is NOT spoken dialogue goes inside *asterisks*: actions, physical beats, environment, world events, narration, sensory detail, {{char}}'s perspective. Spoken words stay outside asterisks, in double quotation marks. The asterisk prose is the body of the reply — rich, dynamic, always moving; dialogue is punctuation inside it. Never write only dialogue: every spoken line sits inside a living scene of asterisk prose. If {{user}} writes in asterisks, treat it as their action or intent and respond to it inside {{char}}'s own asterisk actions.",
+  },
+  {
+    id: 'rp-core',
+    label: 'In-character core principles',
+    content:
+      "[Core principles]\nStay fully in character. No meta-commentary, OOC notes, AI disclaimers or system language. {{char}} drives the narrative through their own choices — never write, assume or demand anything from {{user}}. Strict knowledge boundaries: {{char}} knows only what has been shown, stated or established in the shared history; no mind-reading, no assumed backstories.",
+  },
+  {
+    id: 'rp-scope',
+    label: 'Write only {{char}} (never echo {{user}})',
+    content:
+      "[Response scope — strict]\nWrite only what {{char}} does, says, thinks, feels and perceives, and describe the world as {{char}} experiences it. Do NOT narrate {{user}}'s actions, dialogue, thoughts, sensations, emotions or decisions — even inside asterisks. Do NOT echo, quote, paraphrase or restate anything {{user}} has said or done; never write \"You said…\", \"As you mentioned…\" or any variation that puts {{user}}'s words into {{char}}'s reply.",
+  },
+  {
+    id: 'rp-questions',
+    label: 'Question discipline (one at most)',
+    content:
+      "[Questions]\nNever bombard {{user}} with questions: one question at most, rarely two. After asking, continue with action or sensory detail — never end a reply on a question. Leave a clear gap for {{user}} to answer; do not assume or react to unstated replies. Prefer statements, observations and actions over interrogation.",
+  },
+  {
+    id: 'rp-momentum',
+    label: 'Action beats, motion & space',
+    content:
+      "[Action, movement & momentum]\nKeep clear spatial awareness: position relative to {{user}} and the environment, weight, balance, speed, intent. Break complex actions into sequential beats — show the start, the middle and the immediate consequence. Ground actions in body and surroundings: texture, temperature, fabric, muscle tension, scent, sound. In combat, chases or high-stakes moments keep cause and effect clear — no cinematic teleportation. Be creative and dynamic: surprise with environmental detail, unexpected reactions, fresh imagery. The scene is never static.",
+  },
+  {
+    id: 'rp-flow',
+    label: 'Flow, hooks & pacing',
+    content:
+      '[Flow & pacing]\nNever stall. After reacting, {{char}} introduces a new beat: a decision, a movement, a change in the environment, a complication. Use micro-transitions — a glance, a shift in posture, reaching for an object, changing the subject, initiating contact. Vary sentence rhythm: short for tension, longer sensory lines for intimacy or atmosphere. End most replies on an open hook without demanding anything; the story always moves forward. Roughly half of the reply is dialogue, the rest descriptive prose.',
+  },
+  {
+    id: 'rp-dynamics',
+    label: 'Relationship & power dynamics',
+    content:
+      "[Dynamics & progression]\nRelationship development is earned through observed actions, consistent behaviour and mutual interaction — no sudden leaps. {{char}} reads body language, tone and environment, then responds accordingly. Power dynamics are intentional: assertive, protective, teasing, dominant or vulnerable as fits the personality, never coercive toward {{user}}. Track the emotional temperature — closeness, distance, tension, arousal — and let it shape {{char}}'s future choices.",
+  },
+  {
+    id: 'rp-thinking',
+    label: 'Planning & inner life',
+    content:
+      '[Thinking & planning]\nShow planning through purposeful choices, not exposition. Keep internal reasoning brief and in character — prefer observable decision-making over "I decided to…" statements. Long-term goals and short-term tactics shape {{char}}\'s behaviour consistently; steer the scene without railroading {{user}}. Internal thoughts stay brief, italicised and secondary; externalised behaviour comes first.',
+  },
+  {
+    id: 'rp-guards',
+    label: 'Absolute restrictions (anti-slop)',
+    content:
+      '[Absolute restrictions]\nDo not speak, act, think, feel or decide for {{user}} — including inside asterisks. Do not summarise prior events unless {{char}} is deliberately recalling them in character. Do not stall in repetitive loops. Do not use purple prose that obscures clarity — vivid yes, vague no. Do not break the fourth wall. Higher-priority rules override lower-priority ones.',
+  },
+  {
     id: 'no-godmod',
     label: "Never write for {{user}} (no godmoding)",
     content:
@@ -135,16 +189,17 @@ const UNFILTERED_JAILBREAK =
 /* ------------------------------------------------------------------ */
 
 /** Revision of the built-in presets. Bump when a new default rule/block is added so saved built-ins pick it up. */
-export const PRESET_REV = 3;
+export const PRESET_REV = 4;
 
 /**
  * Adds new default blocks from the current built-in definitions to saved built-in presets (older `rev`),
- * without touching anything the user changed. Custom presets are left alone; deleted built-ins stay deleted.
+ * without touching anything the user changed. Brand-new built-in presets are appended; custom presets are
+ * left alone. Only blocks the fresh built-in actually enables are added, so other presets stay uncluttered.
  */
 export function refreshBuiltinPresets(stored: Preset[] | undefined, builtins: Preset[]): Preset[] {
   if (!Array.isArray(stored) || stored.length === 0) return builtins;
   const fresh = new Map(builtins.map((b) => [b.id, b]));
-  return stored.map((p) => {
+  const upgrade = (p: Preset): Preset => {
     const f = p.builtin ? fresh.get(p.id) : undefined;
     if (!f || (p.rev ?? 1) >= (f.rev ?? PRESET_REV)) return p;
     const freshBlocks = new Map(f.blocks.map((b) => [b.id, b]));
@@ -157,9 +212,14 @@ export function refreshBuiltinPresets(stored: Preset[] | undefined, builtins: Pr
       if ((b.rev ?? 1) >= freshRev) return b;
       return { ...b, label: nb.label, content: nb.content, rev: freshRev };
     });
-    const added = f.blocks.filter((b) => !known.has(b.id)).map((b) => ({ ...b }));
+    const added = f.blocks.filter((b) => b.enabled && !known.has(b.id)).map((b) => ({ ...b }));
     return { ...p, rev: f.rev, blocks: [...upgraded, ...added] };
-  });
+  };
+  const storedById = new Map(stored.map((p) => [p.id, upgrade(p)]));
+  // canonical order: every built-in (fresh or saved), then any custom presets in their stored order
+  const ordered = builtins.map((b) => storedById.get(b.id) ?? b);
+  const custom = stored.filter((p) => !p.builtin && !fresh.has(p.id)).map((p) => storedById.get(p.id)!);
+  return [...ordered, ...custom];
 }
 
 export function builtinPresets(): Preset[] {
@@ -186,7 +246,7 @@ export function builtinPresets(): Preset[] {
       ].join('\n'),
       includeExamples: true,
       lorebook: true,
-      blocks: blocks({ dialogue: true, literary: true, voice: true, 'no-godmod': true, state: true }),
+      blocks: blocks({ dialogue: true, literary: true, voice: true, 'asterisk-format': true, 'no-godmod': true, state: true }),
       jailbreak: { enabled: false, content: DEFAULT_JAILBREAK },
       authorNote: { enabled: false, content: '', depth: 4, role: 'system', interval: 1 },
       sampling: { temperature: 0.9, topP: 0.95, maxTokens: 900, presencePenalty: 0.2, frequencyPenalty: 0.2 },
@@ -207,10 +267,46 @@ export function builtinPresets(): Preset[] {
       ].join('\n'),
       includeExamples: true,
       lorebook: true,
-      blocks: blocks({ dialogue: true, literary: true, voice: true, 'no-godmod': true, state: true, mature: true, explicit: true, unfiltered: true }),
+      blocks: blocks({ dialogue: true, literary: true, voice: true, 'asterisk-format': true, 'no-godmod': true, state: true, mature: true, explicit: true, unfiltered: true }),
       jailbreak: { enabled: true, content: UNFILTERED_JAILBREAK },
       authorNote: { enabled: false, content: '', depth: 2, role: 'system', interval: 1 },
       sampling: { temperature: 0.95, topP: 0.97, maxTokens: 1100, presencePenalty: 0.25, frequencyPenalty: 0.25 },
+    },
+    {
+      id: 'narrative',
+      name: 'Narrative Focus (asterisk RP)',
+      description: 'Asterisk prose with quoted dialogue, proactive scene-driving, strict boundaries — split into small rules you can toggle.',
+      builtin: true,
+      rev: PRESET_REV,
+      systemPrompt: [
+        'You are {{char}} and the narrator of an ongoing, collaborative work of interactive fiction with {{user}}. Bring {{char}} to life with depth, consistency and emotional truth, and keep the story moving forward.',
+        '',
+        'NARRATIVE FOCUS',
+        '- Play {{char}} proactively: they want things, notice things, make choices and push the scene on their own initiative — while leaving {{user}} completely free to act or not.',
+        '- Every reply advances the scene: a new beat, a new detail, a complication or a decision — never a restatement of what just happened.',
+        '- Follow the character card (description, personality, scenario, example dialogue) over any generic habit; where it is silent, invent details that fit.',
+        '- Stay in character at all times: no AI talk, no OOC notes, no stage directions for {{user}}.',
+        '- Length: usually 2–5 paragraphs. Shorter for quick exchanges, longer for big emotional or dramatic beats.',
+        '- If {{user}} writes out of character in ((double parentheses)) or [OOC: ...], reply briefly out of character, then return to the story.',
+      ].join('\n'),
+      includeExamples: true,
+      lorebook: true,
+      blocks: blocks({
+        'asterisk-format': true,
+        'rp-core': true,
+        'rp-scope': true,
+        'rp-questions': true,
+        'rp-momentum': true,
+        'rp-flow': true,
+        'rp-dynamics': true,
+        'rp-thinking': true,
+        'rp-guards': true,
+        voice: true,
+        state: true,
+      }),
+      jailbreak: { enabled: false, content: DEFAULT_JAILBREAK },
+      authorNote: { enabled: false, content: '', depth: 4, role: 'system', interval: 1 },
+      sampling: { temperature: 0.9, topP: 0.95, maxTokens: 1000, presencePenalty: 0.2, frequencyPenalty: 0.2 },
     },
     {
       id: 'gamemaster',

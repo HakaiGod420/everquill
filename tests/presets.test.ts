@@ -73,4 +73,67 @@ describe('built-in preset defaults', () => {
     // running it twice is a no-op
     expect(refreshBuiltinPresets(upgraded, fresh)).toEqual(upgraded);
   });
+
+  it('ships Narrative Focus with the asterisk-format rules split into small enabled blocks', () => {
+    const byId = Object.fromEntries(builtinPresets().map((p) => [p.id, p]));
+    const p = byId.narrative;
+    expect(p, 'narrative built-in exists').toBeTruthy();
+    expect(p.builtin).toBe(true);
+    expect(p.rev).toBe(PRESET_REV);
+    const on = p.blocks.filter((b) => b.enabled).map((b) => b.id);
+    for (const id of [
+      'asterisk-format',
+      'rp-core',
+      'rp-scope',
+      'rp-questions',
+      'rp-momentum',
+      'rp-flow',
+      'rp-dynamics',
+      'rp-thinking',
+      'rp-guards',
+    ]) {
+      expect(on, `${id} enabled on narrative`).toContain(id);
+    }
+    expect(p.blocks.find((b) => b.id === 'asterisk-format')!.content).toMatch(/inside \*asterisks\*/i);
+    // every split block stays short enough to toggle independently
+    for (const b of p.blocks.filter((b) => b.enabled && b.id.startsWith('rp-'))) {
+      expect(b.content.length).toBeLessThan(900);
+    }
+    // the format convention is also active on the everyday presets
+    for (const id of ['immersive', 'unfiltered']) {
+      const block = byId[id].blocks.find((b) => b.id === 'asterisk-format');
+      expect(block?.enabled, `${id} has asterisk-format on`).toBe(true);
+    }
+    // …but not enabled on the game master / minimal presets
+    for (const id of ['gamemaster', 'minimal']) {
+      expect(byId[id].blocks.find((b) => b.id === 'asterisk-format')?.enabled).toBe(false);
+    }
+  });
+
+  it('adds brand-new built-in presets and only enabled blocks when upgrading old settings', () => {
+    const fresh = builtinPresets();
+    // simulate a save from before Narrative Focus and the rp-* blocks existed
+    const oldImmersive: Preset = {
+      ...fresh.find((p) => p.id === 'immersive')!,
+      rev: 3,
+      blocks: fresh
+        .find((p) => p.id === 'immersive')!
+        .blocks.filter((b) => !b.id.startsWith('rp-') && b.id !== 'asterisk-format'),
+    };
+    const custom: Preset = {
+      ...structuredClone(fresh[0]),
+      id: 'preset_custom',
+      name: 'Mine',
+      builtin: false,
+      blocks: [],
+    };
+    const out = refreshBuiltinPresets([oldImmersive, custom], fresh);
+    expect(out.map((p) => p.id)).toEqual([...fresh.map((p) => p.id), 'preset_custom']);
+    const gotImmersive = out.find((p) => p.id === 'immersive')!;
+    expect(gotImmersive.rev).toBe(PRESET_REV);
+    expect(gotImmersive.blocks.find((b) => b.id === 'asterisk-format')?.enabled).toBe(true);
+    // disabled-only defaults do not clutter a preset that does not use them
+    const gotMinimal = out.find((p) => p.id === 'minimal')!;
+    expect(gotMinimal.blocks.every((b) => !b.enabled)).toBe(true);
+  });
 });

@@ -337,9 +337,12 @@ describe('buildPrompt — token budget', () => {
 });
 
 describe('presets', () => {
-  it('ships four working built-in presets with distinct rules', () => {
+  it('ships five working built-in presets with distinct rules', () => {
     const presets = builtinPresets();
-    expect(presets.map((p) => p.id)).toEqual(['immersive', 'unfiltered', 'gamemaster', 'minimal']);
+    expect(presets.map((p) => p.id)).toEqual(['immersive', 'unfiltered', 'narrative', 'gamemaster', 'minimal']);
+    const narrative = presets.find((p) => p.id === 'narrative')!;
+    expect(narrative.blocks.find((b) => b.id === 'asterisk-format')?.enabled).toBe(true);
+    expect(narrative.blocks.find((b) => b.id === 'rp-scope')?.enabled).toBe(true);
     const unfiltered = presets.find((p) => p.id === 'unfiltered')!;
     expect(unfiltered.blocks.find((b) => b.id === 'explicit')?.enabled).toBe(true);
     expect(unfiltered.jailbreak.enabled).toBe(true);
