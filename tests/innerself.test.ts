@@ -3,6 +3,9 @@ import { blankCharacter } from '../src/lib/card';
 import {
   DEFAULT_INNER_PROMPT,
   DEFAULT_INNER_SELF_CONFIG,
+  LEGACY_INNER_PROMPTS,
+  hasInnerMarkup,
+  isLegacyInnerPrompt,
   buildInnerMessages,
   currentInner,
   defaultInnerState,
@@ -13,6 +16,7 @@ import {
   rollInnerAppearance,
   stateBeforeMessage,
 } from '../src/lib/innerself';
+import { expandInnerMarkup } from '../src/lib/markdown';
 import type { Character, ChatMessage, InnerSelfDef, InnerSelfMessageData, InnerSelfState } from '../src/types';
 
 const char = (over: Partial<Character> = {}): Character => ({ ...blankCharacter(), name: 'Mirelle', ...over });
@@ -35,6 +39,9 @@ const state = (over: Partial<InnerSelfState> = {}): InnerSelfState => ({
   location: 'the mirror room',
   jealousy: 10,
   control: 0,
+  goal: 'to be acknowledged',
+  feelings: '',
+  corruption: 0,
   memories: ['she noticed the lantern'],
   ...over,
 });
@@ -56,6 +63,28 @@ describe('inner selves — definitions & defaults', () => {
     expect(DEFAULT_INNER_PROMPT).toMatch(/never has one/i);
     expect(DEFAULT_INNER_PROMPT).toMatch(/telepathically/i);
     expect(DEFAULT_INNER_PROMPT).toMatch(/jealousy/i);
+  });
+
+  it('the prompt is a rewrite pass: same reply, inner selves woven in inline with colour markup', () => {
+    expect(DEFAULT_INNER_PROMPT).toMatch(/Rewrite that reply into the FINAL reply/i);
+    expect(DEFAULT_INNER_PROMPT).toMatch(/keep the stage-1 reply's meaning/i);
+    expect(DEFAULT_INNER_PROMPT).toMatch(/between paragraphs OR inside a paragraph/i);
+    expect(DEFAULT_INNER_PROMPT).toContain('{{inner:Name}}');
+    expect(DEFAULT_INNER_PROMPT).toContain('{{mind}}');
+    expect(DEFAULT_INNER_PROMPT).toMatch(/see and hear/i); // the character can perceive the inner self
+    expect(DEFAULT_INNER_PROMPT).toMatch(/argue/i);
+    // personal evolution: own feelings / goal, falling in love, corrupting the counterpart
+    expect(DEFAULT_INNER_PROMPT).toMatch(/fall in love with \{\{user\}\}/i);
+    expect(DEFAULT_INNER_PROMPT).toMatch(/corruption/i);
+    expect(DEFAULT_INNER_PROMPT).toMatch(/at most 10 per beat/i);
+    expect(DEFAULT_INNER_PROMPT).toMatch(/may evolve/i);
+  });
+
+  it('recognises the older writer prompt as legacy (so saved settings upgrade)', () => {
+    expect(LEGACY_INNER_PROMPTS.length).toBeGreaterThan(0);
+    expect(isLegacyInnerPrompt(LEGACY_INNER_PROMPTS[0])).toBe(true);
+    expect(isLegacyInnerPrompt(DEFAULT_INNER_PROMPT)).toBe(false);
+    expect(isLegacyInnerPrompt('my own prompt')).toBe(false);
   });
 
   it('gives a card without inners one implicit default that belongs to that character', () => {
@@ -137,7 +166,7 @@ describe('inner selves — writer prompt', () => {
     charName: 'Mirelle',
     defs: [def({ appearance: 'smoke dress' })],
     prior: { in1: state({ mood: 'restless', jealousy: 40 }) },
-    reply: 'Mirelle sets the lantern down.',
+    originalReply: 'Mirelle sets the lantern down.',
     history: 'Hakai: I climb the stairs.',
     userName: 'Hakai',
     cfg: DEFAULT_INNER_SELF_CONFIG,
@@ -150,10 +179,12 @@ describe('inner selves — writer prompt', () => {
     expect(sys.content).toContain('goal: to be acknowledged');
     expect(sys.content).toContain('a mirror of Mirelle’s hunger');
     expect(sys.content).toContain('frequency: 7/10');
+    expect(sys.content).toContain('current goal: to be acknowledged');
     expect(sys.content).toContain('mood "restless"');
     expect(sys.content).toContain('jealousy 40/100');
     expect(sys.content).toContain('she noticed the lantern');
     expect(sys.content).toContain('"presence":"speak|act|watch|wander|none"');
+    expect(sys.content).toContain('"corruption":0');
     expect(user.content).toContain('Mirelle sets the lantern down.');
     expect(user.content).toContain('Hakai: I climb the stairs.');
   });
@@ -170,13 +201,13 @@ describe('inner selves — writer prompt', () => {
     expect(sys.content).toContain('TAKE-OVER (allowed)');
     expect(sys.content).toMatch(/at most 10 per beat/i);
     expect(sys.content).toMatch(/control is 60 or higher/i);
-    expect(sys.content).toMatch(/did not act in the reply/i);
+    expect(sys.content).toMatch(/showed \{\{char\}\} not acting/i);
     expect(sys.content).toMatch(/temporary/i);
   });
 
   it('tells the model never to write an inner self for the user', () => {
     const [sys] = buildInnerMessages(baseInput);
-    expect(sys.content).toMatch(/\{\{user\}\} NEVER has one/i);
+    expect(sys.content).toMatch(/never has one/i);
     expect(sys.content).toMatch(/never write an inner self for \{\{user\}\}/i);
   });
 });
@@ -298,5 +329,90 @@ describe('inner selves — parsing the writer’s JSON', () => {
     const out = parseInnerReply(JSON.stringify({ selves: [{ id: 'in1', presence: 'none' }] }), defs, {}, { takeover: false });
     expect(Object.keys(out.state).sort()).toEqual(['in1', 'in2']);
     expect(out.state.in2).toMatchObject({ mood: 'calm', control: 0 });
+  });
+});
+
+describe('inner selves — the rewrite pass', () => {
+  const defs = [def({ id: 'in1', name: 'Vesper', color: '#c084fc' })];
+  const original = 'Mirelle sets the lantern down and looks at the ledger. "It is late," she says. She closes the book.';
+
+  it('replaces the stage-1 reply with the rewritten one that carries markup', () => {
+    const rewritten =
+      'Mirelle sets the lantern down and looks at the ledger. {{inner:Vesper}}*Vesper leans out of the mirror, arms folded.* "Again you hide it from him."{{/inner}} {{mind}}*Not now.*{{/mind}} "It is late," she says. She closes the book.';
+    const out = parseInnerReply(
+      JSON.stringify({ reply: rewritten, selves: [{ id: 'in1', presence: 'speak', actions: 'x', speech: 'y' }] }),
+      defs,
+      {},
+      { takeover: false },
+      original,
+    );
+    expect(out.reply).toBe(rewritten);
+    expect(hasInnerMarkup(out.reply!)).toBe(true);
+    expect(out.posts).toHaveLength(1);
+  });
+
+  it('refuses a "rewrite" that drops most of the reply, and stays without reply when none is given', () => {
+    const tiny = parseInnerReply(JSON.stringify({ reply: 'She nods.', selves: [] }), defs, {}, { takeover: false }, original);
+    expect(tiny.reply).toBeUndefined();
+    const none = parseInnerReply(JSON.stringify({ selves: [{ id: 'in1', presence: 'none' }] }), defs, {}, { takeover: false }, original);
+    expect(none.reply).toBeUndefined();
+    expect(none.posts).toEqual([]);
+  });
+
+  it('tracks evolving goal, feelings and slow-building corruption', () => {
+    const prior = { in1: state({ corruption: 0, goal: 'to be acknowledged', feelings: 'wary' }) };
+    const out = parseInnerReply(
+      JSON.stringify({
+        selves: [
+          {
+            id: 'in1',
+            presence: 'act',
+            actions: 'x',
+            goal: 'to take Mirelle’s place beside Hakai',
+            feelings: 'in love with Hakai; resents Mirelle',
+            corruption: 100,
+          },
+        ],
+      }),
+      defs,
+      prior,
+      { takeover: false },
+      original,
+    );
+    expect(out.state.in1.goal).toBe('to take Mirelle’s place beside Hakai');
+    expect(out.state.in1.feelings).toBe('in love with Hakai; resents Mirelle');
+    expect(out.state.in1.corruption).toBe(10); // slow-building: max +10 per beat
+    const fall = parseInnerReply(JSON.stringify({ selves: [{ id: 'in1', presence: 'none', corruption: 0 }] }), defs, { in1: state({ corruption: 80 }) }, { takeover: false }, original);
+    expect(fall.state.in1.corruption).toBe(55); // may fall faster
+    expect(fall.state.in1.goal).toBe('to be acknowledged'); // untouched when omitted
+    expect(fall.state.in1.feelings).toBe(''); 
+  });
+});
+
+describe('inner selves — inline markup rendering', () => {
+  it('expands {{inner:Name}} into a coloured span using the inner self colour', () => {
+    const html = expandInnerMarkup('She waits. {{inner:Vesper}}*Vesper tilts her head.* "Liar."{{/inner}} "Fine."', { Vesper: '#f472b6' });
+    expect(html).toContain('<span class="rp-inner" data-self="Vesper" style="color:#f472b6;--inner-color:#f472b6">');
+    expect(html).toContain('*Vesper tilts her head.* "Liar."');
+    expect(html.indexOf('<span class="rp-inner"')).toBeLessThan(html.indexOf('"Fine."'));
+    expect(html).not.toContain('{{inner');
+  });
+
+  it('uses the fallback colour for unknown names and escapes quotes in the name attribute', () => {
+    const html = expandInnerMarkup('{{inner:Str"anger}}Hi{{/inner}}', {}, '#22d3ee');
+    expect(html).toContain('color:#22d3ee');
+    expect(html).toContain('data-self="Str&quot;anger"');
+  });
+
+  it('marks the character’s silent answers with {{mind}} and strips stray or unclosed markers', () => {
+    const html = expandInnerMarkup('{{mind}}*Not now.*{{/mind}} Hi {{inner:Vesper}}unclosed', { Vesper: '#c084fc' });
+    expect(html).toContain('<span class="rp-mind">*Not now.*</span>');
+    expect(html).toContain('Hi unclosed');
+    expect(html).not.toContain('{{inner');
+    expect(html).not.toContain('{{/mind}}');
+  });
+
+  it('leaves plain text untouched', () => {
+    expect(expandInnerMarkup('Nothing to see here.', { Vesper: '#fff' })).toBe('Nothing to see here.');
   });
 });

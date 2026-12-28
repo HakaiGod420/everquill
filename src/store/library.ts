@@ -302,15 +302,24 @@ function innerArrayFor(msg: ChatMessage, len: number): (InnerSelfMessageData | n
   return Array.from({ length: len }, (_, i) => msg.innerSwipes?.[i] ?? (msg.inner && i === cur ? msg.inner : null));
 }
 
-/** Attaches finished inner-self data to a reply and releases the loading hold. */
+/** Attaches the inner pass result: swaps in the rewritten reply (if any), stores inner data, releases the hold. */
 function attachInner(chatId: string, msgId: string, data: InnerSelfMessageData): void {
   setMessage(chatId, msgId, (m) => {
     if (m.pending) return m; // a newer generation is already running for this message
+    if (m.revealing !== true) return m; // "Show now" was pressed — keep the stage-1 reply as it is
+    const rewritten = data.reply?.trim() ?? '';
     const next: ChatMessage = { ...m, inner: data, revealing: false };
+    if (rewritten) next.content = rewritten;
     if (Array.isArray(m.innerSwipes) || (m.swipes && m.swipes.length > 0)) {
       const len = Math.max(m.swipes?.length ?? 1, 1);
       const arr = innerArrayFor(m, len);
-      arr[Math.max(0, Math.min(len - 1, m.swipeIndex ?? 0))] = data;
+      const idx = Math.max(0, Math.min(len - 1, m.swipeIndex ?? 0));
+      if (rewritten && m.swipes && m.swipes.length > 0) {
+        const swipes = [...m.swipes];
+        swipes[idx] = rewritten;
+        next.swipes = swipes;
+      }
+      arr[idx] = data;
       next.innerSwipes = arr;
     }
     return next;
@@ -319,9 +328,13 @@ function attachInner(chatId: string, msgId: string, data: InnerSelfMessageData):
   scheduleSave(chatId, true);
 }
 
+/** In-flight inner passes by message id (so "Show now" can cancel the rewrite). */
+const innerAborts = new Map<string, AbortController>();
+
 /**
- * Inner selves writer: called once a reply is finished (and held behind `revealing`). On any failure
- * the hold is released so the normal reply shows, without inner bubbles.
+ * Inner selves pass: called once the stage-1 reply is finished (and held behind `revealing`). The model
+ * rewrites the reply with inner selves woven in; on success the rewritten reply replaces the stage-1 one.
+ * On any failure or cancel the hold is released so the normal stage-1 reply shows, without inner bubbles.
  */
 async function finalizeInner(
   chatId: string,
@@ -329,26 +342,35 @@ async function finalizeInner(
   charId: string,
   opts: { prior: Record<string, InnerSelfState>; reply: string; historyText: string },
 ): Promise<void> {
+  const controller = new AbortController();
+  innerAborts.get(msgId)?.abort();
+  innerAborts.set(msgId, controller);
   try {
     const settings = useSettings.getState();
     const cfg = settings.extensions.innerSelf;
     const char = useLibrary.getState().cards.find((c) => c.id === charId);
     if (!cfg?.enabled || !char) throw new Error('inner selves off');
     const defs = effectiveInnerSelves(char);
-    const data = await generateInner(settings, {
-      charName: char.name,
-      charSummary: [char.description, char.personality].filter(Boolean).join(' ').slice(0, 600),
-      defs,
-      prior: opts.prior,
-      reply: opts.reply,
-      history: opts.historyText,
-      userName: settings.userName.trim() || 'Traveler',
-      cfg,
-    });
+    const data = await generateInner(
+      settings,
+      {
+        charName: char.name,
+        charSummary: [char.description, char.personality].filter(Boolean).join(' ').slice(0, 600),
+        defs,
+        prior: opts.prior,
+        originalReply: opts.reply,
+        history: opts.historyText,
+        userName: settings.userName.trim() || 'Traveler',
+        cfg,
+      },
+      controller.signal,
+    );
     attachInner(chatId, msgId, data);
   } catch {
     setMessage(chatId, msgId, (m) => (m.revealing ? { ...m, revealing: false } : m));
     scheduleSave(chatId, true);
+  } finally {
+    if (innerAborts.get(msgId) === controller) innerAborts.delete(msgId);
   }
 }
 
@@ -510,6 +532,14 @@ export const useLibrary = create<LibraryStore>()((set, get) => {
     let baseContent = '';
     // inner-self state as it stood before this message (a regenerate / swipe rolls back to this)
     const targetIdx = chat.messages.findIndex((m) => m.id === targetId);
+    // Inner selves extension: decide now whether this reply gets the inner rewrite pass. If it will, the
+    // streaming text stays hidden behind the writing loader so the stage-1 text never flashes and then
+    // gets swapped for the rewritten one.
+    const innerCfgStart = useSettings.getState().extensions.innerSelf;
+    const innerCharStart = get().cards.find((c) => c.id === chat.characterId);
+    const innerDefs = innerCfgStart?.enabled && innerCharStart ? effectiveInnerSelves(innerCharStart) : [];
+    const innerWillRun = innerDefs.length > 0 && rollInnerAppearance(innerCfgStart);
+    const innerPrior = stateBeforeMessage(chat.messages, targetIdx >= 0 ? targetIdx : chat.messages.length - 1);
 
     if (mode === 'regenerate') {
       prevSwipes = target.swipes && target.swipes.length > 0 ? [...target.swipes] : [target.content];
@@ -564,7 +594,8 @@ export const useLibrary = create<LibraryStore>()((set, get) => {
       const now = performance.now();
       if (!force && now - flushedAt < 45) return;
       flushedAt = now;
-      writeContent(baseContent + full, reasoning ? { reasoning } : {});
+      // while the inner rewrite pass is coming, keep the stage-1 text hidden behind the loader
+      if (!innerWillRun) writeContent(baseContent + full, reasoning ? { reasoning } : {});
     };
 
     try {
@@ -594,19 +625,14 @@ export const useLibrary = create<LibraryStore>()((set, get) => {
       const finalContent = fixCfg?.enabled ? fixFormatting(rawFinal, fixCfg).text : rawFinal;
       const finalReasoning = out.result.reasoning || reasoning;
       const durationMs = Date.now() - started;
-      // Inner selves extension: when it's on, the finished reply is held behind a loading animation while a
-      // second, quick call writes its inner-self beat — both appear together ("Show now" releases the reply early).
+      // Inner selves extension: the finished stage-1 reply is held behind a loading animation while the
+      // inner pass rewrites it with inner selves woven in; "Show now" skips the rewrite and keeps this text.
       const settingsNow = useSettings.getState();
-      const innerCfg = settingsNow.extensions.innerSelf;
-      const charNow = get().cards.find((c) => c.id === chat.characterId);
-      const innerDefs = innerCfg?.enabled && charNow ? effectiveInnerSelves(charNow) : [];
-      const willInner = innerDefs.length > 0 && rollInnerAppearance(innerCfg);
-      const innerPrior = stateBeforeMessage(chat.messages, targetIdx >= 0 ? targetIdx : chat.messages.length - 1);
       writeContent(finalContent, {
         pending: false,
         error: undefined,
         reasoning: finalReasoning || undefined,
-        ...(willInner ? { revealing: true } : {}),
+        ...(innerWillRun ? { revealing: true } : {}),
         meta: {
           model: out.model,
           preset: out.presetName,
@@ -622,10 +648,10 @@ export const useLibrary = create<LibraryStore>()((set, get) => {
       scheduleSave(chatId, true);
       // RPG stats / tracker extensions: refresh the chat's values from the reply that just finished
       void autoUpdateStats(chatId);
-      if (willInner && charNow) {
+      if (innerWillRun && innerCharStart) {
         const freshChat = get().chats.find((c) => c.id === chatId);
         const earlier = (freshChat?.messages ?? []).filter((m) => m.id !== targetId && !m.hidden && !m.pending);
-        const historyText = statsTranscript(earlier, charNow.name, settingsNow.userName.trim() || 'Traveler', 6);
+        const historyText = statsTranscript(earlier, innerCharStart.name, settingsNow.userName.trim() || 'Traveler', 6);
         void finalizeInner(chatId, targetId, chat.characterId, {
           prior: innerPrior,
           reply: finalContent,
@@ -985,10 +1011,12 @@ export const useLibrary = create<LibraryStore>()((set, get) => {
       scheduleSave(chatId, true);
     },
 
-    /** "Show now": release the reply at once; inner bubbles appear later if the writer still succeeds. */
+    /** "Show now": skip the inner rewrite — reveal the stage-1 reply and cancel the inner pass. */
     revealNow: (messageId) => {
       const chatId = get().activeChatId;
       if (!chatId) return;
+      innerAborts.get(messageId)?.abort();
+      innerAborts.delete(messageId);
       setMessage(chatId, messageId, (m) => (m.revealing ? { ...m, revealing: false } : m));
       scheduleSave(chatId, true);
     },

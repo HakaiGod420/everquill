@@ -15,18 +15,48 @@ import { extractJsonObject } from './worldgen';
 /* ================================================================== */
 /* Inner selves — a hidden counterpart for every AI character          */
 /*                                                                    */
-/* Each AI character may have one (or several) inner selves: voices    */
-/* that act, move, dress, watch, wander and speak telepathically in    */
-/* the chat besides the main reply. {{user}} never has one.            */
+/* Flow: the main reply is written first (stage 1). When the extension */
+/* is on, a second call (the inner pass) REWRITES that reply into the  */
+/* final one: the same events and spoken lines, but woven with the     */
+/* inner selves' actions and telepathic talk, inline and in colour.    */
+/* Each AI character may have several inner selves; {{user}} never has */
+/* one.                                                                */
 /* ================================================================== */
 
 export const INNER_COLORS = ['#c084fc', '#f472b6', '#60a5fa', '#34d399', '#fbbf24', '#fb7185', '#22d3ee', '#a78bfa'] as const;
 
-export const DEFAULT_INNER_RULES = `- Keeps to the background: never takes over the main scene, never speaks for {{char}} out loud.
+export const DEFAULT_INNER_RULES = `- Keeps to the background of the story: never speaks for {{char}}'s mouth and never talks to {{user}} directly.
 - Free to move, change outfit, leave the location, watch from a distance or wander off on its own.
-- Speaks only telepathically to its counterpart or to other inner selves, never to {{user}} directly.`;
+- Its own person: it has private feelings and a goal that can change over time — it may come to love or hate {{user}}, resent or want to corrupt its counterpart.`;
 
-export const DEFAULT_INNER_PROMPT = `[Inner selves writer]
+export const DEFAULT_INNER_PROMPT = `[Inner selves — rewrite pass]
+You are the inner-self pass of a private roleplay between {{char}} and {{user}}. You receive the reply {{char}} just wrote (stage 1): the scene, {{char}}'s actions and spoken lines. Rewrite that reply into the FINAL reply, with the inner selves woven into it.
+
+Every AI character may have one or more inner selves: a ghost-like hidden counterpart only its own character can see and hear ({{user}} never has one — never write an inner self for {{user}}). Inner selves can act, move, dress, watch, wander, speak telepathically to {{char}} and to each other, argue with {{char}}, mock, tempt, comfort or scheme. The character perceives them and can answer — silently in their head or by muttering; the two can bicker mid-scene.
+
+REWRITE RULES
+- Keep the stage-1 reply's meaning, events, {{char}}'s spoken lines and ending beat intact. You may add small connective details, inner-self actions and the character's reactions to them, but do not remove beats, change facts, rewrite dialogue, or write {{user}}'s actions, speech or thoughts.
+- Place inner-self activity where the prose calls for it — between paragraphs OR inside a paragraph, right after the action or line it reacts to. Do not just append inner selves at the end.
+- Markup (use exactly this, and only this):
+  * {{inner:Name}}...{{/inner}} around everything an inner self does or says (actions, telepathic lines). Use that inner self's displayed name.
+  * {{mind}}...{{/mind}} around {{char}}'s silent answer, thought or telepathic reply to an inner self (not spoken aloud).
+  * Anything {{char}} says out loud to {{user}} stays plain quoted dialogue and NEVER goes inside markers.
+  * Never nest markers, never leave them unclosed, and keep each marked segment inside one paragraph.
+  * Example shape: *She sets the cup down.* "I am fine." {{inner:Vesper}}*Vesper flickers at her shoulder, arms folded.* "Liar. Tell him what you saw."{{/inner}} {{mind}}*Not now.*{{/mind}} "Why are you looking at me like that?"
+- Length: stay close to the stage-1 reply length (do not double it). The stage-1 text is the base; inner-self additions should read as part of the same prose.
+
+PERSONAL CHANGES (track every beat)
+- Inner selves are not static: they have their own feelings and goals that change with the story. One may fall in love with {{user}} while its counterpart does not, grow jealous of the counterpart, be praised or ignored, change its goal, and try to corrupt its counterpart — whispering until the main self wants what the inner self wants.
+- "corruption" (0–100) is how far an inner self has crept into its counterpart's desires: raise it by at most 10 per beat and only when it actively pushes or is listened to; let it fall when the main self resists. High corruption means the character's choices start bending toward the inner self's goal — it is NOT body control.
+- "goal": the inner self's current goal (may evolve), "feelings": its own feelings toward {{user}} and its counterpart (short phrase), plus mood, outfit, location, jealousy (0–100), control (0–100) and a one-line memory of this beat (or null).
+- Not every inner self appears every beat: follow the frequency notes; use presence "none" when it is absent this beat (it still tracks state and memory).
+
+For each inner self choose ONE presence for this beat:
+"speak" — telepathic speech, "act" — visible move/action, "watch" — silent observation, "wander" — leaves / changes place or outfit, "none" — not in this beat. Give "actions" (1–3 vivid sentences, third person present tense, no quotation marks) and "speech" (1–3 short telepathic lines) matching what you wove into the reply.`;
+
+/** Older default inner-self prompt (first shipped version) — upgraded to the rewrite prompt on load. */
+export const LEGACY_INNER_PROMPTS: string[] = [
+  `[Inner selves writer]
 You write the inner selves of the AI characters in a private roleplay. An inner self is a character's hidden counterpart — the voice, instincts, wants and feelings the character keeps inside. Every AI character may have one; {{user}} NEVER has one and you never write an inner self for {{user}}.
 
 You get the inner selves (name, role, goal, look, rules, how often each appears), their current state (mood, outfit, location, jealousy, control, memories), recent context and the reply {{char}} just gave. Write this beat's inner-self activity.
@@ -43,7 +73,13 @@ HOW THEY ACT
 - Never rewrite, repeat or continue the main reply. Never write {{user}}'s actions, speech or thoughts, and never speak for {{char}}'s body unless a takeover below is allowed.
 - Not every inner self appears every beat: follow the frequency notes (higher frequency = appears more often; low frequency = rare). Use "none" freely.
 - Track state for EVERY inner self each beat: mood (short phrase), outfit, location, jealousy (0–100; rises when {{user}} grows close to its counterpart or to a rival, falls when reassured or distracted), a one-line memory of this beat (or null), and control (0–100).
-- Memories are your own short notes; keep them concrete and useful for later beats.`;
+- Memories are your own short notes; keep them concrete and useful for later beats.`,
+];
+
+export function isLegacyInnerPrompt(prompt: string | undefined): boolean {
+  const t = (prompt ?? '').trim();
+  return t.length > 0 && LEGACY_INNER_PROMPTS.some((p) => p.trim() === t);
+}
 
 export const DEFAULT_INNER_SELF_CONFIG: InnerSelfConfig = {
   enabled: false,
@@ -81,6 +117,9 @@ export const defaultInnerState = (def: InnerSelfDef): InnerSelfState => ({
   location: 'near its counterpart',
   jealousy: 0,
   control: 0,
+  goal: def.goal || '',
+  feelings: '',
+  corruption: 0,
   memories: [],
 });
 
@@ -88,7 +127,10 @@ export function initInnerState(defs: InnerSelfDef[], prior?: Record<string, Inne
   const out: Record<string, InnerSelfState> = {};
   for (const d of defs) {
     const p = prior?.[d.id];
-    out[d.id] = p ? { ...p, memories: [...p.memories] } : defaultInnerState(d);
+    const base = defaultInnerState(d);
+    out[d.id] = p
+      ? { ...base, ...p, memories: [...(p.memories ?? [])], goal: p.goal ?? base.goal, feelings: p.feelings ?? '', corruption: Number.isFinite(p.corruption) ? p.corruption : 0 }
+      : { ...base, memories: [] };
   }
   return out;
 }
@@ -129,30 +171,29 @@ export interface InnerGenInput {
   charSummary?: string;
   defs: InnerSelfDef[];
   prior: Record<string, InnerSelfState>;
-  reply: string;
+  /** The stage-1 reply that will be rewritten with inner-self activity woven in. */
+  originalReply: string;
   /** Recent visible messages as a plain transcript. */
   history: string;
   userName: string;
   cfg: InnerSelfConfig;
-  /** Whether the reply showed the main character failing to act (hesitating, frozen, passive). */
-  mainFailedToAct?: boolean;
 }
 
 const PRESENCE_VALUES: InnerSelfPost['presence'][] = ['speak', 'act', 'watch', 'wander'];
 
 export function buildInnerMessages(input: InnerGenInput): PromptMessage[] {
-  const { charName, defs, prior, reply, history, userName, cfg } = input;
+  const { charName, defs, prior, originalReply, history, userName, cfg } = input;
   const state = initInnerState(defs, prior);
   const selfLines = defs.map((d) => {
     const s = state[d.id];
     return [
       `- id "${d.id}" — ${d.name} (inner self of ${d.character || charName})`,
       `  role: ${d.role || 'hidden inner self'}`,
-      `  goal: ${d.goal || 'unstated'}`,
-      `  look: ${d.appearance || 'not set'}`,
-      `  frequency: ${Math.max(0, Math.min(10, d.frequency))}/10`,
+      `  starting goal: ${d.goal || 'unstated'} · current goal: ${s.goal || d.goal || 'unstated'}`,
+      `  feelings right now: ${s.feelings || 'not yet voiced'}`,
+      `  look: ${d.appearance || 'not set'} · frequency: ${Math.max(0, Math.min(10, d.frequency))}/10`,
       d.rules?.trim() ? `  rules:\n${d.rules.trim().split('\n').map((l) => `    ${l}`).join('\n')}` : '',
-      `  state: mood "${s.mood}" · outfit "${s.outfit || 'not set'}" · location "${s.location}" · jealousy ${s.jealousy}/100 · control ${s.control}/100`,
+      `  state: mood "${s.mood}" · outfit "${s.outfit || 'not set'}" · location "${s.location}" · jealousy ${s.jealousy}/100 · corruption ${s.corruption}/100 · control ${s.control}/100`,
       s.memories.length ? `  memories:\n${s.memories.slice(-8).map((m) => `    - ${m}`).join('\n')}` : '  memories: (none yet)',
     ]
       .filter(Boolean)
@@ -162,10 +203,10 @@ export function buildInnerMessages(input: InnerGenInput): PromptMessage[] {
   const takeRule = cfg.takeover
     ? `CONTROL & TAKE-OVER (allowed)
 - control builds SLOWLY: raise it by at most 10 per beat, and only when this inner self actively pushes to influence its counterpart. Let it fall when the main self reasserts itself.
-- An inner self may take over its counterpart's body ONLY when its control is 60 or higher AND the main character did not act in the reply (hesitated, froze, stayed passive, gave no physical response). Then set "tookOver": true, describe the takeover in actions, and control drops afterwards (it is always temporary — one short beat, then the main self returns).
-- If the main character acted, chose or moved on their own, no take-over this beat.`
+- An inner self may take over its counterpart's body ONLY when its control is 60 or higher BEFORE this beat AND the stage-1 reply showed {{char}} not acting (hesitated, froze, stayed passive, gave no physical response). Then set "tookOver": true, weave the short take-over into the rewritten reply, and control drops afterwards. A take-over is always temporary — one short beat, then the main self returns.
+- If {{char}} acted, chose or moved on their own, no take-over this beat.`
     : `CONTROL — DISABLED for this chat
-- control must stay 0 for every inner self. Inner selves can never move or use their counterpart's body, never set "tookOver". They only watch, whisper and act inside.`;
+- control must stay 0 for every inner self. Inner selves can never move or use their counterpart's body, never set "tookOver". They only whisper, argue and act inside.`;
 
   const system = [
     (cfg.prompt || DEFAULT_INNER_PROMPT).trim(),
@@ -174,17 +215,17 @@ export function buildInnerMessages(input: InnerGenInput): PromptMessage[] {
     '',
     'FREQUENCY: ' +
       (cfg.frequency === 'rare'
-        ? 'rare — show only one inner self beat every few replies; most replies use "none".'
+        ? 'rare — show inner-self activity only every few replies; most replies stay as written (empty markup, all presences "none").'
         : cfg.frequency === 'often'
           ? 'often — inner selves are active in almost every reply (still skip selves marked low frequency).'
-          : 'normal — inner selves appear in most replies, sometimes all "none" when nothing stirs.'),
+          : 'normal — inner selves appear in most replies; sometimes no inner self is active and the reply can stay as written.'),
     '',
     'INNER SELVES:',
     ...selfLines,
     '',
     'Reply with ONLY a JSON object, no prose, no code fences:',
-    '{"selves":[{"id":"<inner self id>","presence":"speak|act|watch|wander|none","actions":"...","speech":"...","tookOver":false,"mood":"...","outfit":"...","location":"...","jealousy":0,"control":0,"memory":"one-line memory or null"}]}',
-    'One entry per inner self from the list above — use its exact id. Empty actions/speech when presence is "none".',
+    '{"reply":"<the full rewritten reply with {{inner:Name}}...{{/inner}} and {{mind}}...{{/mind}} markup>","selves":[{"id":"<inner self id>","presence":"speak|act|watch|wander|none","actions":"...","speech":"...","tookOver":false,"mood":"...","outfit":"...","location":"...","jealousy":0,"control":0,"goal":"current goal","feelings":"its feelings toward {{user}} / counterpart","corruption":0,"memory":"one-line memory or null"}]}',
+    'One entry per inner self from the list above — use its exact id. "reply" is mandatory and must contain the complete final reply text.',
   ].join('\n');
 
   const user = [
@@ -194,9 +235,8 @@ export function buildInnerMessages(input: InnerGenInput): PromptMessage[] {
     'Recent scene (before the reply):',
     history.trim() || '(start of the scene)',
     '',
-    `${charName}'s reply just written (do not change it, do not repeat it):`,
-    reply.trim(),
-    input.mainFailedToAct ? `\nNote: in this reply ${charName} did not act — hesitated, froze or stayed passive.` : '',
+    'Stage-1 reply to rewrite (keep its events, spoken lines and ending; weave inner selves in):',
+    originalReply.trim(),
   ].join('\n');
 
   return [
@@ -207,16 +247,24 @@ export function buildInnerMessages(input: InnerGenInput): PromptMessage[] {
 
 const asStr = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
 
+/** True when the text carries at least one well-formed inner-self or mind segment. */
+export function hasInnerMarkup(text: string): boolean {
+  return /\{\{\s*inner\s*[:\|]?\s*[^{}]+?\s*\}\}[\s\S]*?\{\{\s*\/\s*inner\s*\}\}/i.test(text);
+}
+
+export type InnerRewriteResult = InnerSelfMessageData;
+
 /**
- * Parses the inner-self writer's JSON and folds it into the prior state.
- * Throws when the reply has no usable JSON (the caller then shows the normal reply).
+ * Parses the inner pass's JSON: the rewritten reply, per-self state updates and summary posts.
+ * Throws when the reply has no usable JSON (the caller then shows the stage-1 reply unchanged).
  */
 export function parseInnerReply(
   content: string,
   defs: InnerSelfDef[],
   prior: Record<string, InnerSelfState> | null | undefined,
   cfg: Pick<InnerSelfConfig, 'takeover'>,
-): InnerSelfMessageData {
+  originalReply?: string,
+): InnerRewriteResult {
   const raw = extractJsonObject(content);
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new Error('Inner selves: the model did not return JSON.');
@@ -228,6 +276,10 @@ export function parseInnerReply(
   const state = initInnerState(defs, prior);
   const posts: InnerSelfPost[] = [];
   const seen = new Set<string>();
+
+  let rewritten = asStr(obj.reply ?? obj.message ?? obj.rewritten ?? obj.final ?? '');
+  // refuse a "rewrite" that throws away most of the reply
+  if (rewritten && originalReply && rewritten.length < originalReply.trim().length * 0.5) rewritten = '';
 
   for (const item of list) {
     if (!item || typeof item !== 'object') continue;
@@ -246,8 +298,18 @@ export function parseInnerReply(
     if (outfit) next.outfit = outfit.slice(0, 120);
     const location = asStr(e.location);
     if (location) next.location = location.slice(0, 120);
+    const goal = asStr(e.goal);
+    if (goal) next.goal = goal.slice(0, 200);
+    const feelings = asStr(e.feelings);
+    if (feelings) next.feelings = feelings.slice(0, 300);
     const j = Number(e.jealousy);
     if (Number.isFinite(j)) next.jealousy = clamp(Math.round(j), 0, 100);
+    const cor = Number(e.corruption);
+    if (Number.isFinite(cor)) {
+      const target = clamp(Math.round(cor), 0, 100);
+      // slow-building: at most +10 per beat, may fall faster
+      next.corruption = target > prev.corruption ? Math.min(target, prev.corruption + 10) : Math.max(target, prev.corruption - 25);
+    }
 
     let control = prev.control;
     let tookOver = false;
@@ -288,11 +350,15 @@ export function parseInnerReply(
     }
   }
 
-  return { posts, state };
+  return { ...(rewritten ? { reply: rewritten } : {}), posts, state };
 }
 
-/** One non-streaming request on the `inner` task route → inner posts + updated state. */
-export async function generateInner(settings: Settings, input: InnerGenInput): Promise<InnerSelfMessageData> {
+/** One non-streaming request on the `inner` task route → rewritten reply + posts + updated state. */
+export async function generateInner(
+  settings: Settings,
+  input: InnerGenInput,
+  signal?: AbortSignal,
+): Promise<InnerSelfMessageData> {
   const messages = buildInnerMessages(input);
   const res = await generateReply(
     {
@@ -300,15 +366,15 @@ export async function generateInner(settings: Settings, input: InnerGenInput): P
       stream: false,
       generation: {
         ...settings.generation,
-        temperature: 0.85,
+        temperature: 0.8,
         topP: 0.95,
-        maxTokens: Math.min(4000, 1100 + reasoningHeadroom(settings)),
-        presencePenalty: 0.2,
-        frequencyPenalty: 0.2,
+        maxTokens: Math.min(8000, Math.max(2200, Math.ceil(input.originalReply.length / 2.4) + 1400) + reasoningHeadroom(settings)),
+        presencePenalty: 0.1,
+        frequencyPenalty: 0.1,
       },
     },
     messages,
-    { route: settings.taskRoutes?.inner ?? null },
+    { route: settings.taskRoutes?.inner ?? null, signal },
   );
-  return parseInnerReply(res.content, input.defs, input.prior, input.cfg);
+  return parseInnerReply(res.content, input.defs, input.prior, input.cfg, input.originalReply);
 }

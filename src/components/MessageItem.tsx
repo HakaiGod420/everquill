@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { BookmarkPlus, BookOpen, Brain, Check, ChevronLeft, ChevronRight, Copy, Eye, Ghost, MessageCircle, Pencil, Play, RefreshCw, Sparkles, Trash2, Wind, X } from 'lucide-react';
 import type { Character, ChatMessage, InnerSelfPost, ThemeSettings } from '../types';
 import { renderMessageHtml } from '../lib/markdown';
+import { effectiveInnerSelves } from '../lib/innerself';
 import { cx, formatTime } from '../lib/util';
 import { useLibrary } from '../store/library';
 import { useUi } from '../store/ui';
@@ -160,10 +161,17 @@ export function MessageItem({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [showReasoning, setShowReasoning] = useState(false);
 
-  const html = useMemo(
-    () => renderMessageHtml(msg.content, { char: char.name, user: userName }, msg.id),
-    [msg.content, msg.id, char.name, userName],
-  );
+  const html = useMemo(() => {
+    // colours for the inline inner-self markup ({{inner:Name}}...{{/inner}}): card definitions first, then
+    // whatever the inner pass recorded on this message
+    const colors: Record<string, string> = {};
+    for (const d of effectiveInnerSelves(char)) if (d?.name) colors[d.name] = d.color;
+    for (const p of msg.inner?.posts ?? []) if (p?.name) colors[p.name] = p.color;
+    return renderMessageHtml(msg.content, { char: char.name, user: userName }, msg.id, { innerColors: colors });
+  }, [msg.content, msg.id, msg.inner, char, userName]);
+
+  // when the reply already carries inline inner-self markup, the separate bubbles would duplicate it
+  const hasInlineInner = /\{\{\s*inner\s*[:\|]?/i.test(msg.content);
 
   const isUser = msg.role === 'user';
   const swipeCount = msg.swipes?.length ?? 0;
@@ -472,7 +480,7 @@ export function MessageItem({
             )}
           </div>
         )}
-        {!msg.revealing && msg.inner && msg.inner.posts.length > 0 && (
+        {!msg.revealing && !hasInlineInner && msg.inner && msg.inner.posts.length > 0 && (
           <div className="anim-rise mt-2 space-y-1.5" data-testid="inner-bubbles">
             {msg.inner.posts.map((p, i) => (
               <InnerBubble key={`${p.selfId}-${i}`} post={p} />

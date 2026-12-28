@@ -303,6 +303,47 @@ body {
   color: color-mix(in srgb, var(--accent) 28%, #ffffff);
 }
 
+/* Inner selves woven into a reply (the inner rewrite pass):
+   {{inner:Name}}…{{/inner}} → colored inline segment with the inner self's name as a small tag;
+   {{mind}}…{{/mind}} → the character's silent answer / thought toward its inner self. */
+.prose-rp .rp-inner {
+  color: var(--inner-color, #c084fc);
+  background: color-mix(in srgb, var(--inner-color, #c084fc) 11%, transparent);
+  border-radius: 0.4rem;
+  padding: 0.05em 0.3em;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+.prose-rp .rp-inner .rp-dialogue {
+  color: inherit;
+}
+.prose-rp .rp-inner::before {
+  content: attr(data-self) ' · ';
+  font-size: 0.72em;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  opacity: 0.8;
+  white-space: nowrap;
+}
+.prose-rp .rp-mind {
+  color: #b8b8c9;
+  font-style: italic;
+  background: rgba(255, 255, 255, 0.045);
+  border-radius: 0.4rem;
+  padding: 0.05em 0.3em;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+.prose-rp .rp-mind::before {
+  content: 'mind · ';
+  font-size: 0.68em;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  opacity: 0.6;
+}
+
 /* ---------- range inputs ---------- */
 input[type='range'].range-accent {
   -webkit-appearance: none;

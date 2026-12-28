@@ -94,16 +94,55 @@ export function decorateDialogue(html: string): string {
 }
 
 /**
+ * Replaces the inner-self markup produced by the inner pass with coloured inline spans:
+ *   {{inner:Name}}...{{/inner}}  →  <span class="rp-inner" data-self="Name" style="color:#…">…</span>
+ *   {{mind}}...{{/mind}}         →  <span class="rp-mind">…</span>
+ * Unknown names use `fallbackColor`; stray or unclosed markers are stripped. Runs before markdown so
+ * the text inside the markers is still parsed as markdown.
+ */
+export function expandInnerMarkup(text: string, colors: Record<string, string> = {}, fallbackColor = '#c084fc'): string {
+  if (!text || !/\{\{\s*\/?\s*(?:inner|mind)/i.test(text)) return text;
+  const hex = (c: string | undefined) => (c && /^#[0-9a-f]{3,8}$/i.test(c.trim()) ? c.trim() : '');
+  const entries = Object.entries(colors).map(([k, v]) => [k.trim().toLowerCase(), hex(v)] as const);
+  const colorFor = (name: string) => {
+    const key = name.trim().toLowerCase();
+    const hit = entries.find(([k]) => k === key);
+    return hit?.[1] || hex(fallbackColor) || '#c084fc';
+  };
+  let out = text.replace(
+    /\{\{\s*inner\s*[:\|]?\s*([^{}]+?)\s*\}\}([\s\S]*?)\{\{\s*\/\s*inner\s*\}\}/gi,
+    (_m, name: string, body: string) => {
+      const n = String(name).trim().slice(0, 40);
+      const attr = n.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '').replace(/>/g, '');
+      const color = colorFor(n);
+      return `<span class="rp-inner" data-self="${attr}" style="color:${color};--inner-color:${color}">${body.trim()}</span>`;
+    },
+  );
+  out = out.replace(/\{\{\s*mind\s*\}\}([\s\S]*?)\{\{\s*\/\s*mind\s*\}\}/gi, (_m, body: string) => `<span class="rp-mind">${body.trim()}</span>`);
+  // unclosed or stray markers never reach the reader
+  out = out.replace(/\{\{\s*\/?\s*(?:inner|mind)[^}]*\}\}/gi, '');
+  return out;
+}
+
+/**
  * Substitutes macros, renders markdown, sanitizes HTML and tints quoted dialogue.
  * `seed` (usually the message id) makes random macros stable for the same message.
  */
-export function renderMessageHtml(content: string, ctx: { char: string; user: string }, seed?: string): string {
+export function renderMessageHtml(
+  content: string,
+  ctx: { char: string; user: string },
+  seed?: string,
+  opts?: { innerColors?: Record<string, string> },
+): string {
   if (!content) return '';
   ensureHook();
-  const text = applyMacros(content, {
-    ...ctx,
-    rng: seed !== undefined ? mulberry32(seedFrom(seed)) : undefined,
-  });
+  const text = expandInnerMarkup(
+    applyMacros(content, {
+      ...ctx,
+      rng: seed !== undefined ? mulberry32(seedFrom(seed)) : undefined,
+    }),
+    opts?.innerColors,
+  );
   let raw: string;
   try {
     raw = marked.parse(text, { async: false, gfm: true, breaks: true }) as string;

@@ -80,11 +80,19 @@ export interface InnerSelfState {
   location: string;
   jealousy: number;
   control: number;
+  /** Its current goal — may drift from the card's starting goal as it changes. */
+  goal: string;
+  /** Its own feelings toward {{user}} / its counterpart (e.g. "secretly in love with Hakai, resents Mirelle"). */
+  feelings: string;
+  /** How far it has crept into its counterpart's desires (0–100, slow-building; not body control). */
+  corruption: number;
   memories: string[];
 }
 
 /** Snapshot stored on a message (per swipe): the bubbles shown and the state after that reply. */
 export interface InnerSelfMessageData {
+  /** Rewritten reply with inline inner-self markup (replaces the stage-1 reply when present). */
+  reply?: string;
   posts: InnerSelfPost[];
   state: Record<string, InnerSelfState>;
 }

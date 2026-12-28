@@ -809,10 +809,12 @@ function InnerSelfCard() {
       </div>
 
       <p className="mt-3 text-[12px] leading-relaxed text-zinc-400">
-        Every AI character gets a hidden inner self — its unspoken thoughts, instincts and wants. They act, move, change
-        outfit, watch, wander, speak telepathically and interact with each other, shown as colored bubbles under the
-        reply in the main chat. {'{{user}}'} never has one and the reply&apos;s own wording is left untouched. Both appear
-        together behind a short loading animation with a Show now skip.
+        Every AI character gets a hidden inner self — a ghost-like counterpart only they can see and hear. The reply is
+        written first, then a second pass rewrites it with the inner selves woven in mid-paragraph: their actions and
+        telepathic talk in their own colour, and {'{{char}}'}&apos;s silent answers marked as mind. They argue, tempt,
+        scheme, fall in love or try to corrupt their counterpart while tracking mood, outfit, location, jealousy,
+        feelings, goal and memories. {'{{user}}'} never has one. The final text replaces the reply before it is shown,
+        behind a short loading animation with a Show now skip.
       </p>
 
       {cfg.enabled && (
@@ -879,6 +881,12 @@ function InnerSelfCard() {
                 </button>
                 {showPrompt && (
                   <div className="space-y-2 border-t border-white/[0.06] px-3 py-3">
+                    <p className="text-[11px] leading-relaxed text-zinc-500">
+                      What the rewrite pass is told: keep the stage-1 reply&apos;s events and spoken lines, weave inner
+                      selves in with {'{{inner:Name}}'}…{'{{/inner}}'} and mark {'{{char}}'}&apos;s silent answers with{' '}
+                      {'{{mind}}'}…{'{{/mind}}'}. The state rules (mood, outfit, location, jealousy, feelings, goal,
+                      corruption, memories) and take-over rules are added automatically.
+                    </p>
                     <textarea
                       aria-label="Inner selves prompt"
                       className={`${textareaCls} font-mono text-[12px] leading-relaxed`}

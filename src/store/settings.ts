@@ -5,7 +5,7 @@ import { DEFAULT_SETTINGS, OPENROUTER_URL, builtinPresets, clonePreset, newConne
 import { DEFAULT_SUMMARIZE, DEFAULT_SUMMARIZE_PROMPT, isLegacySummarizePrompt } from '../lib/summarize';
 import { DEFAULT_FORMAT_FIX } from '../lib/formatfix';
 import { DEFAULT_RPG, DEFAULT_TRACKER, isLegacyStatsPrompt, normalizeClock } from '../lib/stats';
-import { DEFAULT_INNER_SELF_CONFIG } from '../lib/innerself';
+import { DEFAULT_INNER_PROMPT, DEFAULT_INNER_SELF_CONFIG, isLegacyInnerPrompt } from '../lib/innerself';
 
 export const SETTINGS_KEY = 'everquill.settings.v1';
 
@@ -195,7 +195,15 @@ export function mergePersistedSettings(current: Settings, p: Partial<Settings> &
       },
       formatting: { ...DEFAULT_FORMAT_FIX, ...current.extensions.formatting, ...(p.extensions?.formatting ?? {}) },
       rpg: mergeStatsConfig(DEFAULT_RPG, current.extensions.rpg, p.extensions?.rpg),
-      innerSelf: { ...DEFAULT_INNER_SELF_CONFIG, ...current.extensions.innerSelf, ...(p.extensions?.innerSelf ?? {}) },
+      innerSelf: {
+        ...DEFAULT_INNER_SELF_CONFIG,
+        ...current.extensions.innerSelf,
+        ...(p.extensions?.innerSelf ?? {}),
+        // an older default inner-self prompt gets the current (rewrite pass) default; hand-edited ones stay
+        ...(isLegacyInnerPrompt(p.extensions?.innerSelf?.prompt ?? current.extensions.innerSelf?.prompt)
+          ? { prompt: DEFAULT_INNER_PROMPT }
+          : {}),
+      },
       tracker: mergeStatsConfig(DEFAULT_TRACKER, current.extensions.tracker, p.extensions?.tracker),
     },
     thinkingBudget:
