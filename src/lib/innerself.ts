@@ -119,6 +119,8 @@ export const DEFAULT_INNER_SELF_CONFIG: InnerSelfConfig = {
   enabled: false,
   frequency: 'normal',
   takeover: false,
+  goal: '',
+  extra: '',
   prompt: DEFAULT_INNER_PROMPT,
 };
 
@@ -254,17 +256,38 @@ export function buildInnerMessages(input: InnerGenInput): PromptMessage[] {
     : `CONTROL — DISABLED for this chat
 - control must stay 0 for every inner self. Inner selves can never move or use their counterpart's body, never set "tookOver". They only whisper, argue and act inside.`;
 
+  const macro = (t: string) => t.replace(/\{\{\s*user\s*\}\}/gi, userName).replace(/\{\{\s*char\s*\}\}/gi, charName);
+  const globalGoal = (cfg.goal ?? '').trim();
+  const extraInfo = (cfg.extra ?? '').trim();
+
   const system = [
     (cfg.prompt || DEFAULT_INNER_PROMPT).trim(),
     '',
     takeRule,
     '',
+    ...(globalGoal
+      ? [
+          'GLOBAL GOAL — for ALL inner selves in this chat (extension setting):',
+          macro(globalGoal),
+          'Every inner self pursues this goal in its own way alongside its personal goal — let it steer their choices, arguments and schemes, and let their current goal / feelings move toward or against it.',
+          '',
+        ]
+      : []),
+    ...(extraInfo
+      ? [
+          'ADDITIONAL INFO about the inner selves (always true — e.g. secret feelings):',
+          macro(extraInfo),
+          'Weave its effects into what the inner selves feel, want, say and do — show it through their voice and behaviour, never as a stated mechanic.',
+          '',
+        ]
+      : []),
     'FREQUENCY: ' +
       (cfg.frequency === 'rare'
-        ? 'rare — show inner-self activity only every few replies; most replies stay as written (empty markup, all presences "none").'
+        ? 'rare — this pass only runs on selected replies; whenever it runs, give it at least one inner-self beat (still favour the higher-frequency selves).'
         : cfg.frequency === 'often'
-          ? 'often — inner selves are active in almost every reply (still skip selves marked low frequency).'
-          : 'normal — inner selves appear in most replies; sometimes no inner self is active and the reply can stay as written.'),
+          ? 'often — inner selves are active in every reply (still pick who shows up by their frequency; low frequency = rarer).'
+          : 'normal — inner selves are active in every reply this pass runs; pick who shows up by their frequency (low frequency = rarer).'),
+    'MANDATORY: whenever this pass runs, at least one inner self MUST be active — the rewritten reply must contain at least one {{inner:Name}}...{{/inner}} segment. Never return the stage-1 reply unchanged, and never give all inner selves "none". (A second inner self may get "none" for this beat.)',
     '',
     'INNER SELVES:',
     ...selfLines,
@@ -329,7 +352,6 @@ export function parseInnerReply(
   let rewritten = asStr(obj.reply ?? obj.message ?? obj.rewritten ?? obj.final ?? '');
   // refuse a "rewrite" that throws away most of the reply
   if (rewritten && originalReply && rewritten.length < originalReply.trim().length * 0.5) rewritten = '';
-
   for (const item of list) {
     if (!item || typeof item !== 'object') continue;
     const e = item as Record<string, unknown>;
@@ -401,7 +423,21 @@ export function parseInnerReply(
     }
   }
 
-  return { ...(rewritten ? { reply: rewritten } : {}), posts, state };
+  // The pass must ALWAYS produce visible inner activity: a rewrite with no {{inner}} markup is woven
+  // from the posts (or appended to the stage-1 reply). A "rewrite" that still has no inner markup is
+  // discarded so the caller keeps the original reply instead of silently swapping in a no-op edit.
+  let finalReply = rewritten;
+  if (posts.length > 0 && !(finalReply && hasInnerMarkup(finalReply))) {
+    const segments = posts.map((p) => {
+      const body = [p.actions.trim(), p.speech.trim() ? `"${p.speech.trim()}"` : ''].filter(Boolean).join(' ');
+      return `{{inner:${p.name}}}${body}${p.tookOver ? ' (takes over)' : ''}{{/inner}}`;
+    });
+    const base = (finalReply || originalReply || '').trim();
+    finalReply = base ? `${base}\n\n${segments.join(' ')}` : segments.join(' ');
+  }
+  if (finalReply && !hasInnerMarkup(finalReply)) finalReply = '';
+
+  return { ...(finalReply ? { reply: finalReply } : {}), posts, state };
 }
 
 /** One non-streaming request on the `inner` task route → rewritten reply + posts + updated state. */

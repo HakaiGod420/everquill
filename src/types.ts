@@ -106,6 +106,10 @@ export interface InnerSelfConfig {
   frequency: 'rare' | 'normal' | 'often';
   /** Slow-building temporary control of the counterpart — off by default. */
   takeover: boolean;
+  /** Global goal shared by every inner self (extension-level goal, {{user}}/{{char}} macros work). */
+  goal: string;
+  /** Additional info for the inner selves — e.g. "an inner self is falling in love with {{user}}". */
+  extra: string;
   /** Global writer instruction for the inner-self model (editable). */
   prompt: string;
 }

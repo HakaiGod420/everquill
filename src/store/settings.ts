@@ -207,6 +207,8 @@ export function mergePersistedSettings(current: Settings, p: Partial<Settings> &
         ...(isLegacyInnerPrompt(p.extensions?.innerSelf?.prompt ?? current.extensions.innerSelf?.prompt)
           ? { prompt: DEFAULT_INNER_PROMPT }
           : {}),
+        goal: String(p.extensions?.innerSelf?.goal ?? current.extensions.innerSelf?.goal ?? DEFAULT_INNER_SELF_CONFIG.goal).slice(0, 600),
+        extra: String(p.extensions?.innerSelf?.extra ?? current.extensions.innerSelf?.extra ?? DEFAULT_INNER_SELF_CONFIG.extra).slice(0, 1500),
       },
       tracker: mergeStatsConfig(DEFAULT_TRACKER, current.extensions.tracker, p.extensions?.tracker),
       thoughts: {

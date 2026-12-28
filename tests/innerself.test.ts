@@ -468,3 +468,102 @@ describe('inner selves — markup details', () => {
     expect(html).not.toContain('INNER_DEFAULT');
   });
 });
+
+describe('inner selves — global goal, extra info, and guaranteed visible activity', () => {
+  const input = (cfg = DEFAULT_INNER_SELF_CONFIG) => ({
+    charName: 'Mirelle',
+    userName: 'Hakai',
+    defs: [def()],
+    prior: {},
+    originalReply: 'She sets the lantern down without a word.',
+    history: 'Hakai: You came back.\n\nMirelle: I did.',
+    cfg,
+  });
+
+  it('defaults goal and extra to empty', () => {
+    expect(DEFAULT_INNER_SELF_CONFIG.goal).toBe('');
+    expect(DEFAULT_INNER_SELF_CONFIG.extra).toBe('');
+  });
+
+  it('injects the extension-wide goal and extra info with macros substituted', () => {
+    const [sys, user] = buildInnerMessages(
+      input({
+        ...DEFAULT_INNER_SELF_CONFIG,
+        goal: 'Make {{char}} admit she wants {{user}}.',
+        extra: 'An inner self is falling in love with {{user}} — {{char}} is not.',
+      }),
+    );
+    expect(sys.content).toContain('GLOBAL GOAL — for ALL inner selves in this chat');
+    expect(sys.content).toContain('Make Mirelle admit she wants Hakai.');
+    expect(sys.content).toContain('ADDITIONAL INFO about the inner selves');
+    expect(sys.content).toContain('An inner self is falling in love with Hakai — Mirelle is not.');
+    // the user message carries history + stage-1 reply unchanged
+    expect(user.content).toContain('Hakai: You came back.');
+    expect(user.content).toContain('Stage-1 reply to rewrite');
+    expect(user.content).toContain('She sets the lantern down without a word.');
+  });
+
+  it('omits both blocks when empty, and requires at least one inner beat per pass', () => {
+    const [sys] = buildInnerMessages(input());
+    expect(sys.content).not.toContain('GLOBAL GOAL —');
+    expect(sys.content).not.toContain('ADDITIONAL INFO about the inner selves');
+    expect(sys.content).toContain('MANDATORY: whenever this pass runs, at least one inner self MUST be active');
+    expect(sys.content).toContain('at least one {{inner:Name}}...{{/inner}} segment');
+    expect(sys.content).not.toContain('sometimes no inner self is active');
+  });
+
+  it('weaves posts into a rewrite that forgot the markup, and adds them to the stage-1 reply when reply is missing', () => {
+    const defs = [def({ id: 'in1', name: 'Vesper' })];
+    const json = (obj: unknown) => JSON.stringify(obj);
+    const original = 'She sets the lantern down without a word.';
+    // rewrite with prose change but no marker → posts woven in
+    const woven = parseInnerReply(
+      json({ reply: 'She sets the lantern down, slower this time.', selves: [{ id: 'in1', presence: 'speak', actions: 'She leans on the glass.', speech: 'Tell him.' }] }),
+      defs,
+      {},
+      { takeover: false },
+      original,
+    );
+    expect(woven.reply).toContain('She sets the lantern down, slower this time.');
+    expect(woven.reply).toContain('{{inner:Vesper}}She leans on the glass. "Tell him."{{/inner}}');
+    expect(hasInnerMarkup(woven.reply!)).toBe(true);
+    // no reply at all → appended to original stage-1 reply
+    const appended = parseInnerReply(
+      json({ selves: [{ id: 'in1', presence: 'act', actions: 'She presses a hand to the glass.' }] }),
+      defs,
+      {},
+      { takeover: false },
+      original,
+    );
+    expect(appended.reply).toBe(`${original}\n\n{{inner:Vesper}}She presses a hand to the glass.{{/inner}}`);
+    // proper markup is kept exactly as the model wrote it
+    const good = parseInnerReply(
+      json({ reply: 'She sets it down. {{inner:Vesper}}Look at him.{{/inner}} Then she turns.', selves: [{ id: 'in1', presence: 'speak', speech: 'Look at him.' }] }),
+      defs,
+      {},
+      { takeover: false },
+      original,
+    );
+    expect(good.reply).toBe('She sets it down. {{inner:Vesper}}Look at him.{{/inner}} Then she turns.');
+  });
+
+  it('discards a no-op rewrite that carries no inner markup and no posts', () => {
+    const defs = [def({ id: 'in1', name: 'Vesper' })];
+    const out = parseInnerReply(
+      JSON.stringify({ reply: 'She sets the lantern down without a word.', selves: [] }),
+      defs,
+      {},
+      { takeover: false },
+      'She sets the lantern down without a word.',
+    );
+    expect(out.reply).toBeUndefined();
+    const changed = parseInnerReply(
+      JSON.stringify({ reply: 'She sets the lantern down, refusing to look at him.', selves: [] }),
+      defs,
+      {},
+      { takeover: false },
+      'She sets the lantern down without a word.',
+    );
+    expect(changed.reply).toBeUndefined(); // edit without any inner-self content is not applied
+  });
+});

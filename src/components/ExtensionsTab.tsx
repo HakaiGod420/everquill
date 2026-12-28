@@ -847,6 +847,45 @@ function InnerSelfCard() {
             <div className="anim-rise mt-3 space-y-3">
               <RoutePicker task="inner" title="Inner selves" />
 
+              <div className="space-y-2 rounded-2xl border border-white/[0.06] bg-black/25 px-3 py-3">
+                <div>
+                  <div className="text-[13px] font-medium text-zinc-200">Global goal for inner selves</div>
+                  <p className="mt-0.5 text-[11px] leading-relaxed text-zinc-500">
+                    One goal shared by every inner self on every card ({'{{user}}'} / {'{{char}}'} work) — e.g.
+                    &quot;Push {'{{char}}'} to admit what she wants&quot; or &quot;Protect {'{{char}}'} from her own
+                    feelings&quot;. Each self still has its own goal on the character sheet; this one steers all of
+                    them together.
+                  </p>
+                </div>
+                <textarea
+                  aria-label="Inner selves global goal"
+                  className={`${textareaCls} text-[12.5px] leading-relaxed`}
+                  rows={2}
+                  placeholder="e.g. Make {{char}} slowly give in to what she hides — every inner self pushes toward it in its own way."
+                  value={cfg.goal ?? ''}
+                  onChange={(e) => upd({ goal: e.target.value })}
+                />
+              </div>
+
+              <div className="space-y-2 rounded-2xl border border-white/[0.06] bg-black/25 px-3 py-3">
+                <div>
+                  <div className="text-[13px] font-medium text-zinc-200">Additional inner-self info</div>
+                  <p className="mt-0.5 text-[11px] leading-relaxed text-zinc-500">
+                    Extra prompt material about the inner selves — a secret feeling or situation, e.g. &quot;An inner
+                    self falls in love with {'{{user}}'} while {'{{char}}'} is not&quot;. Always true; affects how
+                    inner selves think and act.
+                  </p>
+                </div>
+                <textarea
+                  aria-label="Inner selves extra info"
+                  className={`${textareaCls} text-[12.5px] leading-relaxed`}
+                  rows={3}
+                  placeholder="e.g. An inner self is quietly falling in love with {{user}} for no reason it can name — {{char}} feels nothing yet."
+                  value={cfg.extra ?? ''}
+                  onChange={(e) => upd({ extra: e.target.value })}
+                />
+              </div>
+
               <div className={ROW}>
                 <div className="min-w-0">
                   <div className="text-[13.5px] text-zinc-200">How often they appear</div>

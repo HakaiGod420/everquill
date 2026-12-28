@@ -689,9 +689,14 @@ export const useLibrary = create<LibraryStore>()((set, get) => {
       // RPG stats / tracker extensions: refresh the chat's values from the reply that just finished
       void autoUpdateStats(chatId);
       if (innerWillRun && innerCharStart) {
-        const freshChat = get().chats.find((c) => c.id === chatId);
-        const earlier = (freshChat?.messages ?? []).filter((m) => m.id !== targetId && !m.hidden && !m.pending);
-        const historyText = statsTranscript(earlier, innerCharStart.name, settingsNow.userName.trim() || 'Traveler', 6);
+        // Give the inner pass the same context as the main reply: the full history the main reply saw
+        // (with the recap if one exists), not just a few recent messages — so the rewrite fits the story.
+        const userNameNow = settingsNow.userName.trim() || 'Traveler';
+        let historyText = history
+          .map((h) => `${h.role === 'assistant' ? innerCharStart.name : userNameNow}: ${h.content}`)
+          .join('\n\n');
+        if (extra.summary?.text) historyText = `[Recap of earlier story]\n${extra.summary.text}\n\n${historyText}`;
+        if (historyText.length > 16000) historyText = `…\n${historyText.slice(-16000)}`;
         // thoughts wait for the inner rewrite so they react to the final text
         void finalizeInner(chatId, targetId, chat.characterId, {
           prior: innerPrior,
