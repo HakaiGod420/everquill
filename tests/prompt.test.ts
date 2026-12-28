@@ -52,6 +52,8 @@ const baseHistory = [
   { role: 'user' as const, content: 'I lift the lantern and step inside.' },
 ];
 
+const noLen = (msgs: { role: string; content: string }[]) => msgs.filter((m) => !m.content.startsWith('[Length check]'));
+
 describe('buildPrompt — core assembly', () => {
   it('places system prompt, card definition, persona and history in order', () => {
     const settings = settingsWith({ userDescription: 'A tired cartographer.' });
@@ -71,7 +73,7 @@ describe('buildPrompt — core assembly', () => {
     expect(system).not.toContain('{{char}}');
 
     // History follows, macros substituted.
-    expect(built.messages.slice(1)).toEqual([
+    expect(noLen(built.messages).slice(1)).toEqual([
       { role: 'assistant', content: '*She opens the door.* “Hakai? You’re early.”' },
       { role: 'user', content: 'I lift the lantern and step inside.' },
     ]);
@@ -191,11 +193,11 @@ describe('buildPrompt — world info', () => {
     );
     const built = buildPrompt({ char, history: baseHistory, settings, preset });
     // system + 2 history messages, depth 1 → before the last message
-    const msgs = built.messages;
+    const msgs = noLen(built.messages);
     expect(msgs).toHaveLength(4);
     expect(msgs[2]).toEqual({ role: 'user', content: 'DEPTH-LORE' });
     expect(msgs[3].content).toContain('I lift the lantern');
-    expect(built.stats.injections).toBe(1);
+    expect(built.stats.injections).toBe(2); // + [Length check]
   });
 
   it('recursive scanning unlocks chained entries', () => {
@@ -237,7 +239,7 @@ describe('buildPrompt — depth injections', () => {
     };
     const char = makeChar({ postHistoryInstructions: 'POST-HISTORY' });
     const built = buildPrompt({ char, history: baseHistory, settings, preset });
-    const msgs = built.messages;
+    const msgs = noLen(built.messages);
     // depth 0 = after the last message; post-history instructions come after the jailbreak (SillyTavern order)
     expect(msgs[msgs.length - 1]).toEqual({ role: 'system', content: 'POST-HISTORY' });
     expect(msgs[msgs.length - 2]).toEqual({ role: 'system', content: 'JAILBREAK for Mirelle' });
@@ -253,7 +255,7 @@ describe('buildPrompt — depth injections', () => {
     };
     const char = makeChar({ depthPrompt: { prompt: 'CARD-DEPTH', depth: 1, role: 'system' } });
     const built = buildPrompt({ char, history: baseHistory, settings, preset });
-    const msgs = built.messages;
+    const msgs = noLen(built.messages);
     // base = [system, assistant greeting, user] (len 3). NOTE at depth 2 → index 1; CARD-DEPTH at depth 1 → index 2.
     expect(msgs.map((m) => m.role)).toEqual(['system', 'system', 'assistant', 'system', 'user']);
     expect(msgs[1]).toEqual({ role: 'system', content: 'NOTE for Hakai' });
@@ -320,7 +322,7 @@ describe('buildPrompt — token budget', () => {
     const built = buildPrompt({ char: makeChar(), history, settings, preset });
     expect(built.stats.dropped).toBeGreaterThan(0);
     expect(built.stats.historyKept).toBeLessThan(4);
-    const tail = built.messages[built.messages.length - 1];
+    const tail = noLen(built.messages).at(-1)!;
     expect(tail.content).toBe('LATEST-MESSAGE');
     expect(built.messages.some((m) => m.content.startsWith('OLD-GREETING'))).toBe(false);
     expect(built.stats.promptTokens).toBeLessThanOrEqual(built.stats.budget + 40);
@@ -399,6 +401,12 @@ describe('buildPrompt — length rule (min words)', () => {
     const built = buildPrompt({ char: makeChar(), history: baseHistory, settings, preset: getPreset(settings) });
     expect(built.system).toContain("Length: keep Mirelle's reply to at most 600 words");
     expect(built.system).not.toContain("Length: keep Mirelle's reply between");
+    // strict: hard limit wording + a final reminder right after the newest message
+    expect(built.system).toContain('HARD LIMIT');
+    const last = built.messages[built.messages.length - 1];
+    expect(last.role).toBe('system');
+    expect(last.content).toContain('[Length check]');
+    expect(last.content).toContain('MUST NOT exceed 600 words');
   });
 
   it('turns the rule into an explicit floor when minWords is set', () => {
@@ -407,6 +415,10 @@ describe('buildPrompt — length rule (min words)', () => {
     expect(built.system).toContain("Length: keep Mirelle's reply between 300 and at most 600 words");
     expect(built.system).toContain('at least 300, never more than 600');
     expect(built.system).not.toContain('{{user}}');
+    const last = built.messages[built.messages.length - 1];
+    expect(last.content).toContain('[Length check]');
+    expect(last.content).toContain('300–600 words');
+    expect(last.content).toContain('at least 300, no more than 600');
   });
 
   it('clamps the floor: at least 50, and never above max minus 50', () => {
@@ -466,7 +478,7 @@ describe('buildPrompt — prompt blocks (role, placement, order)', () => {
     ]);
     const settings = settingsWith();
     const built = buildPrompt({ char: makeChar(), history: baseHistory, settings, preset });
-    const msgs = built.messages;
+    const msgs = noLen(built.messages);
     expect(msgs[msgs.length - 1]).toEqual({ role: 'user', content: 'USER-AT-DEPTH-0' });
     expect(msgs[msgs.length - 2].content).toContain('I lift the lantern');
     expect(msgs[msgs.length - 3]).toEqual({ role: 'assistant', content: 'AI-AT-DEPTH-1' });
@@ -483,7 +495,7 @@ describe('buildPrompt — prompt blocks (role, placement, order)', () => {
     const all = built.messages.map((m) => m.content).join('\n');
     expect(all).not.toContain('OFF-RULE');
     expect(all).not.toContain('CHAT-OFF');
-    expect(built.messages).toHaveLength(3); // system + 2 history messages
+    expect(noLen(built.messages)).toHaveLength(3); // system + 2 history messages
   });
 
   it('treats legacy blocks without role / mode / depth as system prompt blocks', () => {
@@ -505,14 +517,14 @@ describe('buildPrompt — recap injection (Summarize extension)', () => {
       { role: 'user' as const, content: 'NEWEST-ASK' },
     ];
     const built = buildPrompt({ char: makeChar(), history, settings, preset, summary: { text: 'The recap of older events.' } });
-    const msgs = built.messages;
+    const msgs = noLen(built.messages);
     expect(msgs[0].role).toBe('system');
     expect(msgs[1].role).toBe('system');
     expect(msgs[1].content).toContain('[Recap of the story so far');
     expect(msgs[1].content).toContain('The recap of older events.');
     expect(msgs[2]).toEqual({ role: 'assistant', content: 'NEWER-REPLY' });
     expect(msgs[3]).toEqual({ role: 'user', content: 'NEWEST-ASK' });
-    expect(built.stats.injections).toBe(1);
+    expect(built.stats.injections).toBe(2); // + [Length check]
   });
 
   it('adds nothing when the extension passes no recap', () => {
@@ -570,8 +582,10 @@ describe('buildPrompt — dialogue share (voice balance)', () => {
       tailSystem: 'KEEP GOING',
     });
     const msgs = built.messages;
-    expect(msgs[msgs.length - 3].content).toMatch(/^\[Voice check\] Before you finish: count Mirelle's spoken lines/);
-    expect(msgs[msgs.length - 3].content).toContain('at least two separate lines in double quotes');
+    // order of the final depth-0 notes: voice check → length check → tailSystem → jailbreak
+    expect(msgs[msgs.length - 4].content).toMatch(/^\[Voice check\] Before you finish: count Mirelle's spoken lines/);
+    expect(msgs[msgs.length - 4].content).toContain('at least two separate lines in double quotes');
+    expect(msgs[msgs.length - 3].content).toMatch(/^\[Length check\]/);
     expect(msgs[msgs.length - 2]).toEqual({ role: 'system', content: 'KEEP GOING' });
     expect(msgs[msgs.length - 1]).toEqual({ role: 'system', content: 'JAIL' });
   });

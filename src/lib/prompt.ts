@@ -68,7 +68,12 @@ export function buildPrompt(input: BuildPromptInput): BuiltPrompt {
   const activeWorlds = (settings.worlds ?? []).filter(
     (w) => (settings.activeWorldIds ?? []).includes(w.id) && Array.isArray(w.entries) && w.entries.length > 0,
   );
-  const worldEntries = activeWorlds.flatMap((w) => w.entries.map((e) => ({ ...e, insertionOrder: e.insertionOrder })));
+  // World rules (enabled + always-on entries) are injected as a dedicated "[World setting]" block below, so they
+  // reach the prompt no matter the token budget or preset.lorebook. Only keyword entries go through the scan.
+  const worldRules = activeWorlds.flatMap((w) =>
+    w.entries.filter((e) => e.enabled && e.constant && e.content.trim().length > 0).map((e) => ({ ...e, world: w.name })),
+  );
+  const worldEntries = activeWorlds.flatMap((w) => w.entries.filter((e) => !e.constant).map((e) => ({ ...e })));
   const loreEntries = [...worldEntries, ...(preset.lorebook ? char.lorebook.entries : [])];
   const loreScanDepth = Math.max(
     char.lorebook.scanDepth || 4,
@@ -91,6 +96,29 @@ export function buildPrompt(input: BuildPromptInput): BuiltPrompt {
 
   push(sub(preset.systemPrompt));
   if (char.systemPrompt.trim()) push(sub(char.systemPrompt));
+
+  // Standalone worlds switched on in Settings → Worlds always contribute their rules as a setting block.
+  if (worldRules.length > 0) {
+    const names = [...new Set(activeWorlds.map((w) => w.name.trim()).filter(Boolean))].join(', ');
+    const descs = activeWorlds
+      .map((w) => w.description.trim())
+      .filter(Boolean)
+      .map((d) => sub(d));
+    const lines = worldRules.map((e) => {
+      const name = e.name.trim();
+      const text = sub(e.content).trim();
+      return name && !/^entry \d+$/i.test(name) ? `- ${name}: ${text}` : `- ${text}`;
+    });
+    push(
+      [
+        `[World setting${names ? ` — ${names}` : ''}]`,
+        ...descs,
+        'This world is the setting of the story and its rules are always true. Weave them into the scene naturally; never list them, quote them or mention a "setting" or "worldbook".',
+        ...lines,
+      ].join('\n'),
+    );
+  }
+
   for (const e of scan.before) push(sub(e.content));
 
   const def: string[] = [];
@@ -133,11 +161,12 @@ export function buildPrompt(input: BuildPromptInput): BuiltPrompt {
   const maxWords = Math.max(300, Math.round(Number(settings.maxWords) || 600));
   const minRaw = Math.round(Number(settings.minWords) || 0);
   const minWords = minRaw > 0 ? Math.max(50, Math.min(minRaw, maxWords - 50)) : 0;
+  const lengthRange = minWords > 0 ? `${minWords}–${maxWords} words` : `at most ${maxWords} words`;
   push(
     sub(
       minWords > 0
-        ? `Length: keep {{char}}'s reply between ${minWords} and at most ${maxWords} words — at least ${minWords}, never more than ${maxWords}. Make every paragraph count and end on a beat that invites {{user}} to respond.`
-        : `Length: keep {{char}}'s reply to at most ${maxWords} words. Make every paragraph count and end on a beat that invites {{user}} to respond.`,
+        ? `Length: keep {{char}}'s reply between ${minWords} and at most ${maxWords} words — at least ${minWords}, never more than ${maxWords}. HARD LIMIT: a reply shorter than ${minWords} words or longer than ${maxWords} words is a failed reply. Aim for the middle of the range, count the words before you finish, and make every paragraph count — end on a beat that invites {{user}} to respond.`
+        : `Length: keep {{char}}'s reply to at most ${maxWords} words. HARD LIMIT: a reply longer than ${maxWords} words is a failed reply. Count the words before you finish, make every paragraph count, and end on a beat that invites {{user}} to respond.`,
     ),
   );
 
@@ -171,6 +200,17 @@ export function buildPrompt(input: BuildPromptInput): BuiltPrompt {
       order: -2,
     });
   }
+  // Hard length reminder at the very end of the context — models follow the last instruction far more reliably.
+  injections.push({
+    content: sub(
+      minWords > 0
+        ? `[Length check] Before you finish: count the words in this reply. It MUST be ${lengthRange} — at least ${minWords}, no more than ${maxWords}. If it is shorter, expand the scene with action and dialogue; if it is longer, trim it. Do not send a reply outside ${lengthRange}.`
+        : `[Length check] Before you finish: count the words in this reply. It MUST NOT exceed ${maxWords} words. If it is longer, trim it. Do not send a reply over ${maxWords} words.`,
+    ),
+    role: 'system',
+    depth: 0,
+    order: -1.5,
+  });
   if (input.state?.tracker?.trim()) {
     injections.push({ content: sub(input.state.tracker), role: 'system', depth: 0, order: -4 });
   }
@@ -283,7 +323,7 @@ export function buildPrompt(input: BuildPromptInput): BuiltPrompt {
     historyKept: kept.length,
     historyTotal,
     dropped,
-    loreMatched: scan.matched,
+    loreMatched: [...worldRules.map((e) => e.name || e.id), ...scan.matched],
     injections: injections.length,
     budget: Number.isFinite(budget) ? budget : 0,
   };

@@ -401,6 +401,8 @@ export const DEFAULT_SETTINGS: Settings = {
     greeting: { connectionId: null, model: '' },
     rpg: { connectionId: null, model: '' },
     tracker: { connectionId: null, model: '' },
+    preset: { connectionId: null, model: '' },
+    world: { connectionId: null, model: '' },
   },
   stream: true,
   contextTokens: 16384,

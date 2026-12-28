@@ -6,6 +6,7 @@ import { cx, errorMessage } from '../lib/util';
 import { useSettings } from '../store/settings';
 import { useUi } from '../store/ui';
 import { Button, inputCls, textareaCls } from './ui';
+import { RoutePicker } from './RoutePicker';
 
 /* ================================================================== */
 /* Settings → Worlds: standalone worldbooks you can switch on          */
@@ -269,8 +270,9 @@ export function WorldsTab() {
         <div className="text-sm font-medium text-zinc-100">Generate a world with AI</div>
         <p className="text-[11px] leading-relaxed text-zinc-500">
           Describe the world or paste lore text — the model splits it into entries: always-on rules for the big facts and
-          keyword entries for places, people and things. Uses your chat connection.
+          keyword entries for places, people and things.
         </p>
+        <RoutePicker task="world" title="World generator" />
         <textarea
           aria-label="World instruction"
           className={`${textareaCls} text-[12.5px] leading-relaxed`}

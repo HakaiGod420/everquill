@@ -101,6 +101,8 @@ export function migrateConnections(
       greeting: routeOf(p.taskRoutes?.greeting),
       rpg: routeOf(p.taskRoutes?.rpg),
       tracker: routeOf(p.taskRoutes?.tracker),
+      preset: routeOf(p.taskRoutes?.preset),
+      world: routeOf(p.taskRoutes?.world),
     },
   };
 }
@@ -260,6 +262,8 @@ export const useSettings = create<SettingsStore>()(
           greeting: clearIfDeleted(s.taskRoutes.greeting ?? empty),
           rpg: clearIfDeleted(s.taskRoutes.rpg ?? empty),
           tracker: clearIfDeleted(s.taskRoutes.tracker ?? empty),
+          preset: clearIfDeleted(s.taskRoutes.preset ?? empty),
+          world: clearIfDeleted(s.taskRoutes.world ?? empty),
         };
         set({ connections, activeConnectionId, taskRoutes });
       },

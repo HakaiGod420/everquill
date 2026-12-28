@@ -501,3 +501,15 @@ textarea {
 .tap-highlight:active {
   transform: scale(0.97);
 }
+
+/* Message action rows (copy/edit/regenerate/delete): hidden until hover only on devices with a real
+   fine pointer. Tablets report no hover, so the row stays visible and its buttons stay tappable. */
+@media (min-width: 768px) and (hover: hover) and (pointer: fine) and (any-hover: hover) and (any-pointer: fine) and (not (any-pointer: coarse)) {
+  .msg-actions {
+    opacity: 0;
+  }
+  .group:hover .msg-actions,
+  .msg-actions:focus-within {
+    opacity: 1;
+  }
+}

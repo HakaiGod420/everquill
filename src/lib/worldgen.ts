@@ -162,6 +162,7 @@ export async function generateWorld(settings: Settings, instruction: string, exi
       },
     },
     messages,
+    { route: settings.taskRoutes?.world ?? null },
   );
   const draft = parseWorldGen(res.content, existingName || 'Generated world');
   return worldFromDraft(draft);

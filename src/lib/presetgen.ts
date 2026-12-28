@@ -200,6 +200,7 @@ export async function generatePreset(
       },
     },
     messages,
+    { route: settings.taskRoutes?.preset ?? null },
   );
   const draft = parsePresetGen(res.content, mode);
   const preset = buildPresetFromDraft(base, draft, mode);

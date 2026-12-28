@@ -35,7 +35,7 @@ function ActionBtn({
       onClick={onClick}
       disabled={disabled}
       className={cx(
-        'grid h-7 w-7 place-items-center rounded-lg text-zinc-500 transition hover:bg-white/10 hover:text-zinc-200 disabled:opacity-30 disabled:hover:bg-transparent',
+        'grid h-8 w-8 place-items-center rounded-lg text-zinc-500 transition hover:bg-white/10 hover:text-zinc-200 disabled:opacity-30 disabled:hover:bg-transparent',
         danger && 'hover:bg-rose-500/15 hover:text-rose-300',
       )}
     >
@@ -215,7 +215,7 @@ export function MessageItem({
           <div className={cx('bubble-user rounded-2xl rounded-tr-md px-4 py-2.5 sm:px-5 sm:py-3', inRecap && 'opacity-[0.78] saturate-[0.85]')}>
             <div className="prose-rp" onClick={enlargeEmbeddedImage} dangerouslySetInnerHTML={{ __html: html }} />
           </div>
-          <div className="mt-1 flex items-center justify-end gap-0.5 opacity-100 transition md:opacity-0 md:group-hover:opacity-100">
+          <div className="mt-1 flex items-center justify-end gap-0.5 msg-actions transition">
             <ActionBtn label="Copy message" onClick={() => void copy()}>
               {copied ? <Check size={14} className="text-emerald-400" /> : <Copy size={14} />}
             </ActionBtn>
@@ -322,7 +322,7 @@ export function MessageItem({
         </div>
 
         {!streaming && (
-          <div className="mt-1.5 flex flex-wrap items-center gap-0.5 opacity-100 transition md:opacity-0 md:group-hover:opacity-100">
+          <div className="mt-1.5 flex flex-wrap items-center gap-0.5 msg-actions transition">
             <ActionBtn label="Copy message" onClick={() => void copy()}>
               {copied ? <Check size={14} className="text-emerald-400" /> : <Copy size={14} />}
             </ActionBtn>

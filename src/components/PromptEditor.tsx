@@ -3,11 +3,11 @@ import { ArrowDown, ArrowUp, Check, ChevronDown, Copy, Loader2, Plus, RotateCcw,
 import type { InjectRole, Preset } from '../types';
 import { blankPreset, freshBlock, getPreset, normalizeBlock } from '../lib/presets';
 import { generatePreset, type PresetGenMode } from '../lib/presetgen';
-import { resolveTarget } from '../lib/llm';
 import { cx, errorMessage } from '../lib/util';
 import { useSettings } from '../store/settings';
 import { useUi } from '../store/ui';
 import { Button, Field, NumInput, Segmented, Toggle, inputCls, selectCls, textareaCls } from './ui';
+import { RoutePicker } from './RoutePicker';
 
 /* ================================================================== */
 /* Prompt & rules — phone-first preset editor                          */
@@ -89,7 +89,6 @@ export function PromptTab() {
   const [aiText, setAiText] = useState('');
   const [aiBusy, setAiBusy] = useState(false);
   const [aiErr, setAiErr] = useState<string | null>(null);
-  const aiTarget = resolveTarget(s);
 
   // Switching presets: collapse editors so the list reads cleanly from the top.
   useEffect(() => {
@@ -313,10 +312,9 @@ export function PromptTab() {
             <p className="text-[11px] leading-relaxed text-zinc-500">
               {aiMode === 'split'
                 ? 'Split mode barely rewrites: blocks follow the original wording, one topic per block, most important rules first.'
-                : 'Instruction mode writes new rules and blocks for you, based on the selected preset.'}{' '}
-              Uses {aiTarget.connectionName}
-              {aiTarget.model ? ` · ${aiTarget.model}` : ' · no model set'}.
+                : 'Instruction mode writes new rules and blocks for you, based on the selected preset.'}
             </p>
+            <RoutePicker task="preset" title="Preset builder" />
             {aiErr && (
               <p className="rounded-xl border border-rose-400/25 bg-rose-500/10 px-3 py-2 text-[11.5px] leading-relaxed text-rose-200">
                 {aiErr}

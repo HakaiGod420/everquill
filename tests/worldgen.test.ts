@@ -103,12 +103,28 @@ describe('world generator — prompt + parsing', () => {
 });
 
 describe('worlds in the prompt', () => {
-  it('injects always-on entries from active worlds into the system prompt', () => {
-    const w = world({ id: 'w1', entries: [entry({ name: 'Sea rule', content: 'The sea rose a century ago.', constant: true })] });
+  it('injects always-on entries from active worlds as a World setting block in the system prompt', () => {
+    const w = world({ id: 'w1', description: 'A flooded harbor.', entries: [entry({ name: 'Sea rule', content: 'The sea rose a century ago.', constant: true })] });
     const settings = settingsWith({ worlds: [w], activeWorldIds: ['w1'] });
     const built = buildPrompt({ char: char(), history: [{ role: 'user', content: 'Hello.' }], settings, preset: getPreset(settings) });
-    expect(built.system).toContain('The sea rose a century ago.');
+    expect(built.system).toContain('[World setting — Test World]');
+    expect(built.system).toContain('A flooded harbor.');
+    expect(built.system).toContain('- Sea rule: The sea rose a century ago.');
+    expect(built.system).toContain('always true');
     expect(built.stats.loreMatched).toContain('Sea rule');
+  });
+
+  it('world rules stay in the prompt even when the card lorebook is off or its budget is exhausted', () => {
+    const w = world({
+      id: 'w1',
+      tokenBudget: 1,
+      entries: [entry({ name: 'Rule', content: 'WORLD-RULE-ALWAYS-THERE', constant: true })],
+    });
+    const settings = settingsWith({ worlds: [w], activeWorldIds: ['w1'] });
+    const preset = { ...getPreset(settings), lorebook: false };
+    const built = buildPrompt({ char: char(), history: [{ role: 'user', content: 'Hi.' }], settings, preset });
+    expect(built.system).toContain('WORLD-RULE-ALWAYS-THERE');
+    expect(built.system).toContain('[World setting — Test World]');
   });
 
   it('fires keyword entries only when a key appears in recent chat', () => {

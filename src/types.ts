@@ -275,6 +275,10 @@ export interface TaskRoutes {
   rpg?: TaskRoute;
   /** Chat tracker updater extension. */
   tracker?: TaskRoute;
+  /** AI preset builder (Settings → Prompt & rules → Build with AI). */
+  preset?: TaskRoute;
+  /** AI world generator (Settings → Worlds → Generate world). */
+  world?: TaskRoute;
 }
 
 /**
