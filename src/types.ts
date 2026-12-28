@@ -271,6 +271,7 @@ export interface ExtensionsConfig {
   tracker: StatsExtConfig;
   innerSelf: InnerSelfConfig;
   thoughts: ThoughtsConfig;
+  powers: PowersConfig;
 }
 
 /** Thoughts extension config: a short private thought bubble under every reply. */
@@ -280,6 +281,27 @@ export interface ThoughtsConfig {
   maxWords: number;
   /** Editable writer instruction ({maxWords}, {{char}} and {{user}} are substituted). */
   prompt: string;
+}
+
+/** How a power rule works: always true (passive), a power {{user}} can use (active), or a triggered act (action). */
+export type PowerKind = 'passive' | 'active' | 'action';
+
+/** One high-priority rule of the story's "power game" — e.g. "{{user}} is irresistible; nobody can lie to them". */
+export interface PowerRule {
+  id: string;
+  name: string;
+  /** The rule as the model should obey it ({{user}} / {{char}} macros work). */
+  rule: string;
+  kind: PowerKind;
+  enabled: boolean;
+}
+
+/** Powers extension config: always-on high-priority rules that change how the world reacts. */
+export interface PowersConfig {
+  enabled: boolean;
+  rules: PowerRule[];
+  /** Instruction for the AI helper that expands a short idea into a full rule. */
+  expandPrompt: string;
 }
 
 export interface RuleBlock {
@@ -383,6 +405,8 @@ export interface TaskRoutes {
   inner?: TaskRoute;
   /** Silent private-thoughts writer (Thoughts extension). */
   thoughts?: TaskRoute;
+  /** AI helper that expands a power idea into a full rule (Powers extension). */
+  powers?: TaskRoute;
 }
 
 /**

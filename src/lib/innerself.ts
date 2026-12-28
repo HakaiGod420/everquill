@@ -218,6 +218,8 @@ export interface InnerGenInput {
   originalReply: string;
   /** Recent visible messages as a plain transcript. */
   history: string;
+  /** Active high-priority power rules — they can shape what {{char}} and the inner selves do. */
+  powers?: string;
   userName: string;
   cfg: InnerSelfConfig;
 }
@@ -276,6 +278,9 @@ export function buildInnerMessages(input: InnerGenInput): PromptMessage[] {
     `Character: ${charName}. ${input.charSummary?.trim() ?? ''}`.trim(),
     `User: ${userName}.`,
     '',
+    ...(input.powers?.trim()
+      ? ['Powers — HIGH PRIORITY rules in effect (they override normal behaviour and shape what characters and inner selves do):', input.powers.trim(), '']
+      : []),
     'Recent scene (before the reply):',
     history.trim() || '(start of the scene)',
     '',

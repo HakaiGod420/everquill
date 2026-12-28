@@ -17,7 +17,8 @@ import {
 } from '../lib/stats';
 import { errorMessage, isAbortError, truncate, uid } from '../lib/util';
 import { effectiveInnerSelves, generateInner, rollInnerAppearance, stateBeforeMessage } from '../lib/innerself';
-import { generateThoughts, thoughtsInputFrom } from '../lib/thoughts';
+import { generateThoughts, thoughtsInputFrom, worldSettingForThoughts } from '../lib/thoughts';
+import { powersForThoughts } from '../lib/powers';
 import type { InnerSelfMessageData, InnerSelfState } from '../types';
 import { useSettings } from './settings';
 import { useUi } from './ui';
@@ -203,12 +204,18 @@ function recapPlan(chat: Chat): {
 async function autoSummarize(chatId: string): Promise<void> {
   const cfg = useSettings.getState().extensions.summarize;
   if (!cfg?.enabled || !cfg.auto) return;
+  // after a failed automatic recap, wait a few minutes instead of erroring on every single turn
+  const blockedUntil = autoSummarizeBlocked.get(chatId);
+  if (blockedUntil && Date.now() < blockedUntil) return;
   const chat = useLibrary.getState().chats.find((c) => c.id === chatId);
   if (!chat) return;
   const plan = recapPlan(chat);
   if (plan.uncovered <= clampSummarize(cfg).threshold) return;
   await useLibrary.getState().summarizeNow({ auto: true });
 }
+
+/** Until when automatic recaps are paused per chat after a failure (ms epoch). */
+const autoSummarizeBlocked = new Map<string, number>();
 
 /* ---------------- RPG stats / tracker auto update ---------------- */
 
@@ -372,17 +379,22 @@ async function writeThoughtsFor(chatId: string, msgId: string): Promise<void> {
     if (!reply.trim()) return;
     const earlier = chat.messages.slice(0, idx < 0 ? undefined : idx).filter((m) => !m.hidden && !m.pending && m.content.trim());
     const history = statsTranscript(earlier, char.name, settings.userName.trim() || 'Traveler', 6);
-    const text = await generateThoughts(
-      settings,
-      thoughtsInputFrom(
-        char,
-        settings.userName.trim() || 'Traveler',
-        settings.userDescription ?? '',
-        history,
-        reply,
-        cfg,
-      ),
+    const input = thoughtsInputFrom(
+      char,
+      settings.userName.trim() || 'Traveler',
+      settings.userDescription ?? '',
+      history,
+      reply,
+      cfg,
     );
+    // the thoughts must know the always-true world setting and the active power rules (they can change
+    // what the character thinks and feels)
+    const sceneText = `${history}\n${reply}`;
+    const text = await generateThoughts(settings, {
+      ...input,
+      worldSetting: worldSettingForThoughts(settings, char, sceneText),
+      powers: powersForThoughts(settings.extensions.powers),
+    });
     attachThoughts(chatId, msgId, text, reply);
   } catch {
     /* thoughts are optional — stay silent on failure */
@@ -421,6 +433,7 @@ async function finalizeInner(
         prior: opts.prior,
         originalReply: opts.reply,
         history: opts.historyText,
+        powers: powersForThoughts(settings.extensions.powers),
         userName: settings.userName.trim() || 'Traveler',
         cfg,
       },
@@ -594,9 +607,7 @@ export const useLibrary = create<LibraryStore>()((set, get) => {
     let baseContent = '';
     // inner-self state as it stood before this message (a regenerate / swipe rolls back to this)
     const targetIdx = chat.messages.findIndex((m) => m.id === targetId);
-    // Inner selves extension: decide now whether this reply gets the inner rewrite pass. If it will, the
-    // streaming text stays hidden behind the writing loader so the stage-1 text never flashes and then
-    // gets swapped for the rewritten one.
+    // Inner selves extension: decide now whether this reply gets the inner rewrite pass.
     const innerCfgStart = useSettings.getState().extensions.innerSelf;
     const innerCharStart = get().cards.find((c) => c.id === chat.characterId);
     const innerDefs = innerCfgStart?.enabled && innerCharStart ? effectiveInnerSelves(innerCharStart) : [];
@@ -660,8 +671,9 @@ export const useLibrary = create<LibraryStore>()((set, get) => {
       const now = performance.now();
       if (!force && now - flushedAt < 45) return;
       flushedAt = now;
-      // while the inner rewrite pass is coming, keep the stage-1 text hidden behind the loader
-      if (!innerWillRun) writeContent(baseContent + full, reasoning ? { reasoning } : {});
+      // stream the text live as always; if the inner rewrite pass will run, the finished reply is held behind
+      // the loader and then replaced by the rewritten one
+      writeContent(baseContent + full, reasoning ? { reasoning } : {});
     };
 
     try {
@@ -1293,6 +1305,7 @@ export const useLibrary = create<LibraryStore>()((set, get) => {
           chats: patchChat(st.chats, chat.id, (c) => ({ ...c, recaps })),
         }));
         scheduleSave(chat.id, true);
+        autoSummarizeBlocked.delete(chat.id);
         const total = plan.coveredSoFar + slice.length;
         useUi.getState().toast(
           `Recap #${recaps.length} added — covers ${slice.length} new message${slice.length === 1 ? '' : 's'} (recaps cover ${total} message${total === 1 ? '' : 's'} in ${recaps.length} part${recaps.length === 1 ? '' : 's'}).`,
@@ -1302,16 +1315,22 @@ export const useLibrary = create<LibraryStore>()((set, get) => {
       } catch (err) {
         if (!isAbortError(err)) {
           const raw = errorMessage(err);
-          const target = resolveTarget(settings, settings.taskRoutes?.summarize);
-          const thinkingSnag = /ran out of reply tokens|thinking but no reply text|empty response|empty recap/i.test(raw);
-          useUi
-            .getState()
-            .toast(
-              thinkingSnag
-                ? `Could not write the recap: the recap model (${target.connectionName} · ${target.model || 'no model'}) spent its reply budget thinking and wrote no text. Pick a non-thinking, cheap model for recaps — Settings → Extensions → Story recap → Settings → Model for recaps.`
-                : `Could not write the recap: ${raw}`,
-              'error',
-            );
+          if (opts.auto) {
+            // automatic recap failures stay silent and pause auto-recaps for a while — the chat reply itself
+            // is unaffected, so an error toast on every turn would look like a stuck error state
+            autoSummarizeBlocked.set(chat.id, Date.now() + 5 * 60_000);
+          } else {
+            const target = resolveTarget(settings, settings.taskRoutes?.summarize);
+            const thinkingSnag = /ran out of reply tokens|thinking but no reply text|empty response|empty recap/i.test(raw);
+            useUi
+              .getState()
+              .toast(
+                thinkingSnag
+                  ? `Could not write the recap: the recap model (${target.connectionName} · ${target.model || 'no model'}) spent its reply budget thinking and wrote no text. Pick a non-thinking, cheap model for recaps — Settings → Extensions → Story recap → Settings → Model for recaps.`
+                  : `Could not write the recap: ${raw}`,
+                'error',
+              );
+          }
         }
         return false;
       } finally {

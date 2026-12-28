@@ -1,6 +1,7 @@
 import type { Character, InjectRole, Preset, PromptMessage, PromptStats, Settings } from '../types';
 import { applyMacros } from './macros';
 import { normalizeBlock } from './presets';
+import { powersBlock, powersReminder } from './powers';
 import { estimateTokens } from './tokens';
 import { clamp } from './util';
 import { loreCorpus, scanLorebook } from './worldinfo';
@@ -96,6 +97,10 @@ export function buildPrompt(input: BuildPromptInput): BuiltPrompt {
 
   push(sub(preset.systemPrompt));
   if (char.systemPrompt.trim()) push(sub(char.systemPrompt));
+
+  // Powers extension: high-priority rules of this story's "power game" — they override conflicting habits.
+  const powerBlock = powersBlock(settings.extensions?.powers);
+  if (powerBlock) push(sub(powerBlock));
 
   // Standalone worlds switched on in Settings → Worlds always contribute their rules as a setting block.
   if (worldRules.length > 0) {
@@ -211,6 +216,11 @@ export function buildPrompt(input: BuildPromptInput): BuiltPrompt {
     depth: 0,
     order: -1.5,
   });
+  // Powers reminder at depth 0: the rules must survive to the end of the context where models pay attention.
+  const powerReminder = powersReminder(settings.extensions?.powers);
+  if (powerReminder) {
+    injections.push({ content: sub(powerReminder), role: 'system', depth: 0, order: -6 });
+  }
   if (input.state?.tracker?.trim()) {
     injections.push({ content: sub(input.state.tracker), role: 'system', depth: 0, order: -4 });
   }

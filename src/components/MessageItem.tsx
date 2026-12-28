@@ -3,6 +3,7 @@ import { BookmarkPlus, BookOpen, Brain, Check, ChevronLeft, ChevronRight, Copy, 
 import type { Character, ChatMessage, InnerSelfPost, ThemeSettings } from '../types';
 import { renderMessageHtml } from '../lib/markdown';
 import { effectiveInnerSelves } from '../lib/innerself';
+import { formatThoughtsHtml } from '../lib/thoughts';
 import { cx, formatTime } from '../lib/util';
 import { useLibrary } from '../store/library';
 import { useUi } from '../store/ui';
@@ -119,7 +120,10 @@ function ThoughtsBubble({ charName, text }: { charName: string; text: string }) 
           <Brain size={11} /> {charName}’s thoughts
           <span className="ml-auto pl-3 font-normal tracking-normal text-zinc-600 normal-case">private</span>
         </div>
-        <p className="text-[12.5px] leading-relaxed text-zinc-300 italic">{text}</p>
+        <p
+          className="text-[12.5px] leading-relaxed text-zinc-300 italic [&_strong]:font-semibold [&_strong]:text-zinc-100"
+          dangerouslySetInnerHTML={{ __html: formatThoughtsHtml(text) }}
+        />
       </div>
     </div>
   );

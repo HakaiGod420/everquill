@@ -5,9 +5,11 @@ import {
   DEFAULT_THOUGHTS,
   DEFAULT_THOUGHTS_PROMPT,
   buildThoughtsMessages,
+  formatThoughtsHtml,
   generateThoughts,
   parseThoughts,
   thoughtsInputFrom,
+  worldSettingForThoughts,
 } from '../src/lib/thoughts';
 import { DEFAULT_THOUGHTS as PRESET_DEFAULT_THOUGHTS } from '../src/lib/thoughts';
 
@@ -152,5 +154,83 @@ describe('thoughts extension — request', () => {
     } finally {
       globalThis.fetch = origFetch;
     }
+  });
+});
+
+describe('thoughts extension — minimal formatting', () => {
+  it('renders *italic* and **bold** and escapes HTML', () => {
+    expect(formatThoughtsHtml('**Stop it.** *He is too close.*')).toBe('<strong>Stop it.</strong> <em>He is too close.</em>');
+    expect(formatThoughtsHtml('_quiet_ __loud__')).toBe('<em>quiet</em> <em>loud</em>');
+    expect(formatThoughtsHtml('<b>x</b> & "y"')).toBe('&lt;b&gt;x&lt;/b&gt; &amp; "y"');
+    // bold must not be eaten by the italic rule
+    expect(formatThoughtsHtml('**bold** and *soft*')).toBe('<strong>bold</strong> and <em>soft</em>');
+  });
+
+  it('the prompt allows minimal markdown only', () => {
+    expect(DEFAULT_THOUGHTS_PROMPT).toMatch(/minimal/i);
+    expect(DEFAULT_THOUGHTS_PROMPT).toMatch(/\*italics\* or \*\*bold\*\*/);
+    expect(DEFAULT_THOUGHTS_PROMPT).toMatch(/No headings, no lists, no code/i);
+  });
+});
+
+describe('thoughts extension — constant world setting + powers', () => {
+  const char = {
+    ...blankCharacter(),
+    name: 'Daisy',
+    lorebook: {
+      name: 'lore',
+      scanDepth: 4,
+      tokenBudget: 0,
+      recursive: false,
+      entries: [
+        { id: 'l1', name: 'Const', keys: [], secondaryKeys: [], content: 'CONSTANT-LORE', enabled: true, constant: true, selective: false, caseSensitive: false, insertionOrder: 1, position: 'before' as const, depth: 4, role: 'system' as const },
+        { id: 'l2', name: 'Keyed', keys: ['cabin'], secondaryKeys: [], content: 'CABIN-LORE', enabled: true, constant: false, selective: false, caseSensitive: false, insertionOrder: 2, position: 'before' as const, depth: 4, role: 'system' as const },
+        { id: 'l3', name: 'Off', keys: ['cabin'], secondaryKeys: [], content: 'OFF-LORE', enabled: false, constant: true, selective: false, caseSensitive: false, insertionOrder: 3, position: 'before' as const, depth: 4, role: 'system' as const },
+      ],
+    },
+  };
+  const world = {
+    id: 'w1', name: 'Frozen North', description: 'A blizzard has sealed the roads.', scanDepth: 4, tokenBudget: 0, recursive: false, createdAt: 0, updatedAt: 0,
+    entries: [
+      { id: 'we1', name: 'Rule', keys: [], secondaryKeys: [], content: 'No one survives a night outside.', enabled: true, constant: true, selective: false, caseSensitive: false, insertionOrder: 1, position: 'before' as const, depth: 4, role: 'system' as const },
+      { id: 'we2', name: 'Town', keys: ['town'], secondaryKeys: [], content: 'The nearest town is miles away.', enabled: true, constant: false, selective: false, caseSensitive: false, insertionOrder: 2, position: 'before' as const, depth: 4, role: 'system' as const },
+    ],
+  };
+  const settings = { worlds: [world], activeWorldIds: ['w1'] };
+
+  it('collects active worlds and constant/matched card lore into one setting text', () => {
+    const text = worldSettingForThoughts(settings, char, 'We sit in the cabin and talk about the town.');
+    expect(text).toContain('Frozen North: A blizzard has sealed the roads.');
+    expect(text).toContain('No one survives a night outside.');
+    expect(text).toContain('The nearest town is miles away.'); // keyword fired
+    expect(text).toContain('CONSTANT-LORE');
+    expect(text).toContain('CABIN-LORE'); // keyword fired
+    expect(text).not.toContain('OFF-LORE'); // disabled
+  });
+
+  it('skips inactive worlds and keyword entries that never fire', () => {
+    const text = worldSettingForThoughts({ worlds: [world], activeWorldIds: [] }, char, 'nothing relevant');
+    expect(text).not.toContain('Frozen North');
+    expect(text).toContain('CONSTANT-LORE');
+    expect(text).not.toContain('The nearest town is miles away.');
+    expect(worldSettingForThoughts({ worlds: [], activeWorldIds: [] }, undefined, '')).toBe('');
+  });
+
+  it('includes the world setting and active powers in the thoughts request', () => {
+    const input = thoughtsInputFrom(char, 'Jack', 'A drifter.', 'scene', 'reply', DEFAULT_THOUGHTS);
+    const [sys, user] = buildThoughtsMessages({
+      ...input,
+      worldSetting: 'Frozen North: A blizzard has sealed the roads.',
+      powers: '- [Passive] {{user}} is irresistible: nobody can lie to {{user}}.',
+    });
+    expect(sys.content).toContain('at most 100 words');
+    expect(user.content).toContain('World setting (always true in this story):');
+    expect(user.content).toContain('Frozen North: A blizzard has sealed the roads.');
+    expect(user.content).toContain('Powers — HIGH PRIORITY rules in effect');
+    expect(user.content).toContain('nobody can lie');
+    // omitted when empty
+    const plain = buildThoughtsMessages(input)[1].content;
+    expect(plain).not.toContain('World setting');
+    expect(plain).not.toContain('HIGH PRIORITY');
   });
 });

@@ -7,6 +7,7 @@ import { DEFAULT_FORMAT_FIX } from '../lib/formatfix';
 import { DEFAULT_RPG, DEFAULT_TRACKER, isLegacyStatsPrompt, normalizeClock } from '../lib/stats';
 import { DEFAULT_INNER_PROMPT, DEFAULT_INNER_SELF_CONFIG, isLegacyInnerPrompt } from '../lib/innerself';
 import { DEFAULT_THOUGHTS } from '../lib/thoughts';
+import { DEFAULT_POWERS, newPowerRule } from '../lib/powers';
 
 export const SETTINGS_KEY = 'everquill.settings.v1';
 
@@ -107,6 +108,7 @@ export function migrateConnections(
       world: routeOf(p.taskRoutes?.world),
       inner: routeOf(p.taskRoutes?.inner),
       thoughts: routeOf(p.taskRoutes?.thoughts),
+      powers: routeOf(p.taskRoutes?.powers),
     },
   };
 }
@@ -216,6 +218,30 @@ export function mergePersistedSettings(current: Settings, p: Partial<Settings> &
           return Number.isFinite(v) ? Math.max(15, Math.min(400, Math.round(v))) : DEFAULT_THOUGHTS.maxWords;
         })(),
       },
+      powers: {
+        ...DEFAULT_POWERS,
+        ...current.extensions.powers,
+        ...(p.extensions?.powers ?? {}),
+        rules: (
+          Array.isArray(p.extensions?.powers?.rules)
+            ? p.extensions!.powers!.rules
+            : Array.isArray(current.extensions.powers?.rules)
+              ? current.extensions.powers.rules
+              : []
+        )
+          .filter((r) => !!r && typeof r === 'object')
+          .map((r) => {
+            const base = newPowerRule();
+            const kind = r.kind === 'active' || r.kind === 'action' || r.kind === 'passive' ? r.kind : 'passive';
+            return {
+              id: typeof r.id === 'string' && r.id ? r.id : base.id,
+              name: typeof r.name === 'string' ? r.name.slice(0, 80) : base.name,
+              rule: typeof r.rule === 'string' ? r.rule.slice(0, 1600) : '',
+              kind,
+              enabled: r.enabled !== false,
+            };
+          }),
+      },
     },
     thinkingBudget:
       typeof p.thinkingBudget === 'number' && Number.isFinite(p.thinkingBudget)
@@ -288,6 +314,7 @@ export const useSettings = create<SettingsStore>()(
           world: clearIfDeleted(s.taskRoutes.world ?? empty),
           inner: clearIfDeleted(s.taskRoutes.inner ?? empty),
           thoughts: clearIfDeleted(s.taskRoutes.thoughts ?? empty),
+          powers: clearIfDeleted(s.taskRoutes.powers ?? empty),
         };
         set({ connections, activeConnectionId, taskRoutes });
       },

@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { BookOpen, Brain, ChevronDown, Ghost, Heart, Loader2, MapPin, Plus, Puzzle, RotateCcw, Settings2, Sparkles, Trash2, Wand2 } from 'lucide-react';
-import type { FormatFixConfig, InnerSelfConfig, StatsExtConfig, SummarizeConfig, TaskRoute, ThoughtsConfig, TrackField, TrackKind } from '../types';
+import { BookOpen, Brain, ChevronDown, Ghost, Heart, Loader2, MapPin, Plus, Puzzle, RotateCcw, Settings2, Sparkles, Trash2, Wand2, Zap } from 'lucide-react';
+import type { FormatFixConfig, InnerSelfConfig, PowerKind, PowerRule, PowersConfig, StatsExtConfig, SummarizeConfig, TaskRoute, ThoughtsConfig, TrackField, TrackKind } from '../types';
 import { DEFAULT_SUMMARIZE_PROMPT, SUMMARIZE_LIMITS, activeRecaps, recapEligible } from '../lib/summarize';
 import { DEFAULT_INNER_PROMPT, DEFAULT_INNER_SELF_CONFIG } from '../lib/innerself';
 import { DEFAULT_THOUGHTS, DEFAULT_THOUGHTS_PROMPT } from '../lib/thoughts';
+import { DEFAULT_POWERS, DEFAULT_POWER_EXPAND_PROMPT, POWER_KINDS, POWER_KIND_HINT, POWER_KIND_LABEL, expandPower, newPowerRule } from '../lib/powers';
 import { activeConnection, resolveTarget } from '../lib/llm';
 import {
   DEFAULT_RPG,
@@ -18,7 +19,7 @@ import {
   type StatsKind,
 } from '../lib/stats';
 import { STAT_ICON_KEYS, StatIcon } from './StatIcon';
-import { cx } from '../lib/util';
+import { cx, errorMessage } from '../lib/util';
 import { useLibrary } from '../store/library';
 import { useSettings } from '../store/settings';
 import { useUi } from '../store/ui';
@@ -1026,6 +1027,226 @@ function ThoughtsCard() {
   );
 }
 
+function PowersCard() {
+  const s = useSettings();
+  const cfg = s.extensions.powers ?? DEFAULT_POWERS;
+  const upd = (patch: Partial<PowersConfig>) => s.updateExtension('powers', patch);
+  const [open, setOpen] = useState(false);
+  const [idea, setIdea] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  const rules = cfg.rules ?? [];
+  const onCount = rules.filter((r) => r.enabled !== false && (r.rule ?? '').trim().length > 0).length;
+
+  const patchRule = (id: string, patch: Partial<PowerRule>) =>
+    upd({ rules: rules.map((r) => (r.id === id ? { ...r, ...patch } : r)) });
+  const addRule = () => upd({ rules: [...rules, newPowerRule()] });
+  const removeRule = (id: string) => upd({ rules: rules.filter((r) => r.id !== id) });
+
+  const runExpand = async () => {
+    if (busy || !idea.trim()) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      const res = await expandPower(s, idea, rules, idea.trim().slice(0, 60));
+      upd({ rules: [...rules, { ...newPowerRule(), name: res.name, kind: res.kind, rule: res.rule, enabled: true }] });
+      setIdea('');
+    } catch (e) {
+      setErr(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section
+      className={cx(
+        'rounded-3xl border p-4 transition-colors sm:p-5',
+        cfg.enabled
+          ? 'border-[color-mix(in_srgb,var(--accent)_38%,transparent)] bg-[color-mix(in_srgb,var(--accent)_7%,rgba(255,255,255,0.02))]'
+          : 'border-white/[0.07] bg-white/[0.03]',
+      )}
+    >
+      <div className="flex items-center gap-3">
+        <span
+          className={cx(
+            'grid h-11 w-11 shrink-0 place-items-center rounded-2xl transition-colors',
+            cfg.enabled ? 'gradient-accent glow-accent text-white' : 'bg-white/[0.06] text-zinc-300',
+          )}
+        >
+          <Zap size={19} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <h4 className="truncate text-[15px] leading-tight font-semibold text-zinc-50">Powers</h4>
+            <Pill>Power game</Pill>
+          </div>
+          <div className="mt-0.5 text-[11.5px] text-zinc-500">
+            {cfg.enabled
+              ? `On · ${onCount} active rule${onCount === 1 ? '' : 's'} in every reply`
+              : 'Off · no power rules in effect'}
+          </div>
+        </div>
+        <Switch checked={cfg.enabled} onChange={(v) => upd({ enabled: v })} label="Enable powers extension" />
+      </div>
+
+      <p className="mt-3 text-[12px] leading-relaxed text-zinc-400">
+        High-priority rules that change how the world and its characters react — e.g. {'{{user}}'} is irresistible and
+        nobody can lie to them. Rules can be passive (always true), active (a power {'{{user}}'} can use) or action
+        (triggered). Each rule has its own switch here; enabled rules are injected into the prompt as a HIGH PRIORITY
+        block (and into the thoughts and inner-self passes, since a power changes what characters think and feel).
+      </p>
+
+      {cfg.enabled && (
+        <>
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-label="Powers settings"
+            onClick={() => setOpen((v) => !v)}
+            className="tap-highlight mt-4 flex w-full items-center gap-2 rounded-2xl border border-white/[0.06] bg-black/20 px-3.5 py-2.5 text-left text-[12.5px] font-medium text-zinc-200 transition hover:bg-white/[0.04]"
+          >
+            <Settings2 size={14} className="shrink-0 text-zinc-400" />
+            <span>Settings &amp; rules</span>
+            <span className="ml-auto shrink-0 text-[11px] font-normal text-zinc-500">{open ? 'Hide' : 'Show'}</span>
+            <ChevronDown size={15} className={cx('shrink-0 text-zinc-500 transition', open && 'rotate-180')} />
+          </button>
+          {!open && (
+            <p className="mt-1.5 px-1 text-[11px] leading-relaxed text-zinc-500">
+              {rules.length} rule{rules.length === 1 ? '' : 's'} · {onCount} on
+              {rules.find((r) => r.enabled && r.rule.trim()) ? ` · ${rules.find((r) => r.enabled && r.rule.trim())!.name}` : ''}
+            </p>
+          )}
+
+          {open && (
+            <div className="anim-rise mt-3 space-y-3">
+              <RoutePicker task="powers" title="Powers" />
+
+              <div className="space-y-2 rounded-2xl border border-white/[0.06] bg-black/25 px-3 py-3">
+                <div className="text-[13px] font-medium text-zinc-200">Create a rule with AI</div>
+                <p className="text-[11px] leading-relaxed text-zinc-500">
+                  Type the idea in plain words — the helper expands it into a clear high-priority rule on the connection
+                  above and adds it to the list below, switched on.
+                </p>
+                <textarea
+                  aria-label="Power idea"
+                  className={`${textareaCls} text-[12.5px] leading-relaxed`}
+                  rows={2}
+                  placeholder="e.g. {{user}} is irresistible — no one can lie to {{user}}, everyone wants their attention"
+                  value={idea}
+                  onChange={(e) => setIdea(e.target.value)}
+                />
+                {err && (
+                  <p className="rounded-xl border border-rose-400/25 bg-rose-500/10 px-3 py-2 text-[11.5px] leading-relaxed text-rose-200">
+                    {err}
+                  </p>
+                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button variant="primary" size="sm" onClick={() => void runExpand()} disabled={busy || !idea.trim()}>
+                    {busy ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}{' '}
+                    {busy ? 'Expanding…' : 'Expand with AI'}
+                  </Button>
+                  <Button variant="soft" size="sm" onClick={addRule}>
+                    <Plus size={14} /> Add rule by hand
+                  </Button>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                {rules.length === 0 && (
+                  <p className="rounded-2xl border border-dashed border-white/10 px-4 py-5 text-center text-[11.5px] leading-relaxed text-zinc-500">
+                    No rules yet. Write an idea above and let AI expand it, or add a rule by hand.
+                  </p>
+                )}
+                {rules.map((r) => (
+                  <div key={r.id} className="space-y-2.5 rounded-2xl border border-white/[0.07] bg-white/[0.025] p-3">
+                    <div className="flex items-center gap-2">
+                      <Switch
+                        checked={r.enabled !== false}
+                        onChange={(v) => patchRule(r.id, { enabled: v })}
+                        label={`Enable power ${r.name || 'rule'}`}
+                      />
+                      <input
+                        aria-label="Power name"
+                        className={`${inputCls} min-w-0 flex-1 text-[12.5px]`}
+                        value={r.name}
+                        placeholder="Rule name"
+                        onChange={(e) => patchRule(r.id, { name: e.target.value })}
+                      />
+                      <button
+                        type="button"
+                        aria-label={`Remove power ${r.name || 'rule'}`}
+                        title="Remove this rule"
+                        onClick={() => removeRule(r.id)}
+                        className="tap-highlight grid h-9 w-9 shrink-0 place-items-center rounded-xl text-zinc-400 transition hover:bg-rose-500/15 hover:text-rose-300"
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    </div>
+                    <label className="block">
+                      <span className="mb-1 block text-[10px] font-medium tracking-wide text-zinc-500 uppercase">Type</span>
+                      <span className="relative block">
+                        <select
+                          aria-label={`Kind for ${r.name || 'rule'}`}
+                          className={`${selectCls} pr-8 text-[12.5px]`}
+                          value={r.kind}
+                          onChange={(e) => patchRule(r.id, { kind: e.target.value as PowerKind })}
+                        >
+                          {POWER_KINDS.map((k) => (
+                            <option key={k} value={k}>
+                              {POWER_KIND_LABEL[k]}
+                            </option>
+                          ))}
+                        </select>
+                        <ChevronDown size={14} className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-zinc-400" />
+                      </span>
+                      <span className="mt-1 block text-[10.5px] leading-snug text-zinc-500">{POWER_KIND_HINT[r.kind]}</span>
+                    </label>
+                    <label className="block">
+                      <span className="mb-1 block text-[10px] font-medium tracking-wide text-zinc-500 uppercase">Rule</span>
+                      <textarea
+                        aria-label="Power rule"
+                        className={`${textareaCls} text-[12.5px] leading-relaxed`}
+                        rows={3}
+                        placeholder="{{user}} is irresistibly charismatic: anyone who looks at them is drawn in, and no one can bring themselves to lie to {{user}}."
+                        value={r.rule}
+                        onChange={(e) => patchRule(r.id, { rule: e.target.value })}
+                      />
+                    </label>
+                  </div>
+                ))}
+              </div>
+
+              <div className="space-y-2 rounded-2xl border border-white/[0.06] bg-black/25 px-3 py-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[13px] font-medium text-zinc-200">AI expand prompt</span>
+                  {cfg.expandPrompt !== DEFAULT_POWER_EXPAND_PROMPT && (
+                    <button
+                      type="button"
+                      onClick={() => upd({ expandPrompt: DEFAULT_POWER_EXPAND_PROMPT })}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-lg px-1.5 py-1 text-[11px] text-zinc-400 hover:text-white"
+                    >
+                      <RotateCcw size={12} /> Reset prompt
+                    </button>
+                  )}
+                </div>
+                <textarea
+                  aria-label="Powers expand prompt"
+                  className={`${textareaCls} font-mono text-[12px] leading-relaxed`}
+                  rows={8}
+                  value={cfg.expandPrompt}
+                  onChange={(e) => upd({ expandPrompt: e.target.value })}
+                />
+              </div>
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
 function StatsCard({ kind }: { kind: StatsKind }) {
   const s = useSettings();
   const cfg = s.extensions[kind] ?? (kind === 'rpg' ? DEFAULT_RPG : DEFAULT_TRACKER);
@@ -1244,6 +1465,8 @@ export function ExtensionsTab() {
       <InnerSelfCard />
 
       <ThoughtsCard />
+
+      <PowersCard />
 
       <StatsCard kind="rpg" />
 
