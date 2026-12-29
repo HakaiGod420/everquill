@@ -7,7 +7,7 @@ import { useSettings } from '../../store/settings';
 import { useSpark } from '../../store/spark';
 import { inputCls, textareaCls } from '../ui';
 import { cx, errorMessage } from '../../lib/util';
-import { SparkPhoto, SKIN_SOFT } from './SparkVisuals';
+import { SkinGlyph, SparkPhoto, SKIN_SOFT } from './SparkVisuals';
 
 /* ------------------------------------------------------------------ */
 /* Full dating profile sheet (view + edit) for one card                */
@@ -202,8 +202,8 @@ export function SparkProfileSheet() {
                         on ? 'border-white/40 bg-white/[0.1]' : 'border-white/10 bg-white/[0.03] hover:bg-white/[0.06]',
                       )}
                     >
-                      <div className="text-lg" aria-hidden>
-                        {inf.glyph}
+                      <div className="flex justify-center text-zinc-200" aria-hidden>
+                        <SkinGlyph skin={id} size={18} />
                       </div>
                       <div className="mt-0.5 truncate text-[11px] font-medium text-zinc-100">{inf.name}</div>
                     </button>
@@ -250,7 +250,7 @@ export function SparkProfileSheet() {
               aria-label="Edit dating profile"
               title="Edit profile"
               onClick={() => openProfile(char.id, true)}
-              className="absolute top-3 right-3 flex h-9 items-center gap-1.5 rounded-full border border-white/15 bg-black/45 px-3 text-[11.5px] font-medium text-white backdrop-blur hover:bg-black/70"
+              className="absolute top-3 right-14 flex h-9 items-center gap-1.5 rounded-full border border-white/15 bg-black/45 px-3 text-[11.5px] font-medium text-white backdrop-blur hover:bg-black/70"
             >
               <Pencil size={13} /> Edit
             </button>
@@ -260,7 +260,7 @@ export function SparkProfileSheet() {
                   className="flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-medium text-white/90"
                   style={{ background: SKIN_SOFT[activeSkin] }}
                 >
-                  <span aria-hidden>{info.glyph}</span> via {info.name}
+                  <SkinGlyph skin={activeSkin} size={12} /> via {info.name}
                 </span>
                 <span className="flex items-center gap-1 rounded-full bg-white/10 px-2 py-1 text-[10px] text-white/80 backdrop-blur">
                   <MapPin size={10} /> {dist}
@@ -302,8 +302,8 @@ export function SparkProfileSheet() {
             )}
             <p className="rounded-2xl border border-white/[0.06] bg-white/[0.03] px-3 py-2.5 text-[11px] leading-relaxed text-zinc-500">
               Profile guessed from the character card — edit anything here and it’s saved with the card for Spark only.
-              <span className="mt-1 block text-[10px] text-zinc-600">
-                {info.glyph} {info.tagline}
+              <span className="mt-1 flex items-center gap-1.5 text-[10px] text-zinc-600">
+                <SkinGlyph skin={activeSkin} size={11} /> {info.tagline}
               </span>
             </p>
           </div>

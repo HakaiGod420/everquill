@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Flame, Orbit, Sparkles } from 'lucide-react';
 import type { SparkMedia, SparkSkin } from '../../types';
 import { cx } from '../../lib/util';
 import { photoEmoji, sparkHash, voiceWave } from '../../lib/spark';
@@ -24,6 +25,13 @@ export const SKIN_TEXT: Record<SparkSkin, string> = {
   mirror: '#d8b4fe',
   holo: '#7dd3fc',
 };
+
+/** Icon used for each dating-app skin (lucide, so it renders the same everywhere). */
+export function SkinGlyph({ skin, size = 16, className }: { skin: SparkSkin; size?: number; className?: string }) {
+  if (skin === 'mirror') return <Sparkles size={size} className={className} />;
+  if (skin === 'holo') return <Orbit size={size} className={className} />;
+  return <Flame size={size} className={className} />;
+}
 
 /** Big rounded "photo" block for a profile: the card's picture, or a gradient with its initial. */
 export function SparkPhoto({
@@ -55,40 +63,83 @@ export function SparkPhoto({
       style={{ background: `linear-gradient(150deg, hsl(${(sparkHash(name) % 360)} 45% 26%), hsl(${(sparkHash(name) % 360 + 50) % 360} 55% 14%) 70%, #0c0c16)` }}
     >
       <span className={cx('font-display font-semibold text-white/85', textClass)}>{initial}</span>
-      <span className="pointer-events-none absolute right-2 bottom-2 text-base opacity-60" aria-hidden>
-        {skin === 'mirror' ? '🪞' : skin === 'holo' ? '🛰️' : '✨'}
+      <span className="pointer-events-none absolute right-2.5 bottom-2.5 text-white/60" aria-hidden>
+        <SkinGlyph skin={skin} size={16} />
       </span>
     </div>
   );
 }
 
-/** A pretend photo bubble: CSS gradient snapshot with an emoji motif, the description and the caption. */
-export function SparkPhotoBubble({ media, mine }: { media: SparkMedia; mine?: boolean }) {
+/**
+ * A pretend photo bubble: CSS gradient snapshot with an emoji motif, the full description of what it shows,
+ * and the caption. Tapping it opens the full-screen viewer (when onOpen is passed).
+ */
+export function SparkPhotoBubble({
+  media,
+  mine,
+  big,
+  onOpen,
+}: {
+  media: SparkMedia;
+  mine?: boolean;
+  /** Viewer mode: wider, taller visual and larger text. */
+  big?: boolean;
+  /** Opens the viewer with the full description. */
+  onOpen?: (media: SparkMedia) => void;
+}) {
   const of = (media.of || 'a photo').trim();
   const emoji = photoEmoji(of);
   const hue = sparkHash(of) % 360;
   const hue2 = (hue + 55) % 360;
+  const visual = (
+    <div
+      className={cx('relative grid place-items-center', big ? 'h-72' : 'h-44')}
+      role="img"
+      aria-label={`Imagined photo: ${of}`}
+      title={of}
+      style={{
+        background: `radial-gradient(circle at 28% 22%, hsl(${hue} 75% 64% / .9), transparent 58%), radial-gradient(circle at 82% 86%, hsl(${hue2} 75% 52% / .85), transparent 55%), linear-gradient(150deg, hsl(${hue} 45% 22%), hsl(${hue2} 50% 11%))`,
+      }}
+    >
+      <span className={cx('drop-shadow-[0_8px_20px_rgba(0,0,0,.5)] select-none', big ? 'text-[96px]' : 'text-[62px]')}>{emoji}</span>
+      <span className="absolute top-2 right-2 rounded-full bg-black/40 px-2 py-0.5 text-[9px] font-medium tracking-wider text-white/80 uppercase backdrop-blur">
+        imagined
+      </span>
+    </div>
+  );
   return (
     <div
-      className={cx('w-[232px] max-w-full overflow-hidden rounded-[20px] border', mine ? 'border-white/25' : 'border-white/10')}
+      className={cx(
+        'overflow-hidden rounded-[20px] border bg-[#14141f]',
+        mine ? 'border-white/25' : 'border-white/10',
+        big ? 'w-full max-w-[440px]' : 'w-[236px] max-w-full',
+      )}
       data-testid="spark-photo"
     >
-      <div
-        className="relative grid h-44 place-items-center"
-        role="img"
-        aria-label={`Imagined photo: ${of}`}
-        title={of}
-        style={{
-          background: `radial-gradient(circle at 28% 22%, hsl(${hue} 75% 64% / .9), transparent 58%), radial-gradient(circle at 82% 86%, hsl(${hue2} 75% 52% / .85), transparent 55%), linear-gradient(150deg, hsl(${hue} 45% 22%), hsl(${hue2} 50% 11%))`,
-        }}
-      >
-        <span className="text-[62px] drop-shadow-[0_8px_20px_rgba(0,0,0,.5)] select-none">{emoji}</span>
-        <span className="absolute top-2 right-2 rounded-full bg-black/40 px-2 py-0.5 text-[9px] font-medium tracking-wider text-white/80 uppercase backdrop-blur">
-          imagined
-        </span>
-        <span className="absolute bottom-2 left-2.5 max-w-[72%] truncate text-[10px] text-white/75 italic">{of}</span>
+      {onOpen ? (
+        <button
+          type="button"
+          onClick={() => onOpen(media)}
+          aria-label={`Open photo: ${of}`}
+          title="Tap to see the full picture description"
+          className="block w-full cursor-zoom-in text-left"
+        >
+          {visual}
+        </button>
+      ) : (
+        visual
+      )}
+      <div className="bg-[#14141f] px-3 py-2">
+        <p className={cx('leading-snug break-words text-zinc-400', big ? 'text-[13px]' : 'text-[11px]')}>
+          <span className="mr-1" aria-hidden>
+            📷
+          </span>
+          {of}
+        </p>
+        {media.caption && (
+          <p className={cx('mt-1 leading-snug break-words text-zinc-100', big ? 'text-[15px]' : 'text-[12.5px]')}>{media.caption}</p>
+        )}
       </div>
-      {media.caption && <div className="bg-[#14141f] px-3 py-2 text-[12px] leading-snug text-zinc-100">{media.caption}</div>}
     </div>
   );
 }

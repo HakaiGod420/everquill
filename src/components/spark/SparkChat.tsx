@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, CheckCheck, ChevronLeft, Image as ImageIcon, Info, Mic, Send, ShieldOff, Smile } from 'lucide-react';
-import type { ChatMessage, SparkSkin } from '../../types';
+import { Check, CheckCheck, ChevronLeft, HeartPulse, Image as ImageIcon, Info, Mic, Send, ShieldOff, Smile, X } from 'lucide-react';
+import type { ChatMessage, SparkMedia, SparkSkin } from '../../types';
 import {
   SPARK_SKINS,
   deriveProfile,
@@ -10,9 +10,11 @@ import {
 } from '../../lib/spark';
 import { cx, formatRelative } from '../../lib/util';
 import { useLibrary } from '../../store/library';
+import { useSettings } from '../../store/settings';
 import { useSpark } from '../../store/spark';
 import { Avatar, IconButton, NumInput } from '../ui';
 import { SKIN_GRADIENT, SparkPhotoBubble, SparkTypingDots, SparkVoiceBubble } from './SparkVisuals';
+import { SparkStatusSheet } from './SparkStatusSheet';
 
 const EMOJIS = ['😂', '🥺', '😏', '🔥', '❤️', '😅', '👀', '🙈', '💀', '👍', '✨', '😭'];
 
@@ -24,6 +26,7 @@ export function SparkChat({ chatId }: { chatId: string }) {
   const chat = useLibrary((s) => s.chats.find((c) => c.id === chatId));
   const char = useLibrary((s) => s.cards.find((c) => c.id === chat?.characterId));
   const typing = useSpark((s) => !!s.typing[chatId]);
+  const showStatus = useSettings((s) => s.spark?.showStatus === true);
   const closeChat = useSpark((s) => s.closeChat);
   const markSeen = useSpark((s) => s.markSeen);
   const openProfile = useSpark((s) => s.openProfile);
@@ -36,6 +39,8 @@ export function SparkChat({ chatId }: { chatId: string }) {
   const [caption, setCaption] = useState('');
   const [sec, setSec] = useState(6);
   const [confirmUnmatch, setConfirmUnmatch] = useState(false);
+  const [photoView, setPhotoView] = useState<SparkMedia | null>(null);
+  const [statusOpen, setStatusOpen] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -116,7 +121,7 @@ export function SparkChat({ chatId }: { chatId: string }) {
 
     const bubbleBody =
       m.sparkMedia?.type === 'photo' ? (
-        <SparkPhotoBubble media={m.sparkMedia} mine={mine} />
+        <SparkPhotoBubble media={m.sparkMedia} mine={mine} onOpen={(media) => setPhotoView(media)} />
       ) : m.sparkMedia?.type === 'voice' ? (
         mine ? (
           <div className="overflow-hidden rounded-[20px]" style={{ background: SKIN_GRADIENT[skin] }}>
@@ -166,12 +171,14 @@ export function SparkChat({ chatId }: { chatId: string }) {
   });
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-testid="spark-chat">
+    <div className="relative flex min-h-0 flex-1 flex-col" data-testid="spark-chat">
       {/* header */}
       <header className="flex shrink-0 items-center gap-1.5 border-b border-white/[0.06] bg-[#0c0c17]/95 px-1.5 py-2 pr-12 backdrop-blur">
-        <IconButton label="Back to matches" onClick={closeChat}>
-          <ChevronLeft size={20} />
-        </IconButton>
+        <span className="md:hidden">
+          <IconButton label="Back to matches" onClick={closeChat}>
+            <ChevronLeft size={20} />
+          </IconButton>
+        </span>
         <button
           type="button"
           onClick={() => openProfile(char.id)}
@@ -186,6 +193,11 @@ export function SparkChat({ chatId }: { chatId: string }) {
             </span>
           </span>
         </button>
+        {showStatus && (
+          <IconButton label="Match status" title="Hidden status — what they really think" onClick={() => setStatusOpen(true)} active={statusOpen}>
+            <HeartPulse size={17} />
+          </IconButton>
+        )}
         <IconButton label="View profile" onClick={() => openProfile(char.id)}>
           <Info size={17} />
         </IconButton>
@@ -345,6 +357,31 @@ export function SparkChat({ chatId }: { chatId: string }) {
           </button>
         </div>
       </div>
+
+      {statusOpen && <SparkStatusSheet chatId={chatId} onClose={() => setStatusOpen(false)} />}
+
+      {photoView && (
+        <div
+          className="absolute inset-0 z-40 flex flex-col bg-black/92 backdrop-blur-md"
+          data-testid="spark-photo-viewer"
+          onClick={() => setPhotoView(null)}
+        >
+          <button
+            type="button"
+            aria-label="Close photo viewer"
+            onClick={() => setPhotoView(null)}
+            className="absolute top-3 right-3 z-10 grid h-9 w-9 place-items-center rounded-full border border-white/15 bg-black/55 text-white hover:bg-black/80"
+          >
+            <X size={17} />
+          </button>
+          <div className="scroll-thin m-auto w-full max-w-[440px] overflow-y-auto px-5 py-10" onClick={(e) => e.stopPropagation()}>
+            <SparkPhotoBubble media={photoView} big />
+            <p className="mt-3 text-center text-[11px] leading-relaxed text-zinc-500">
+              Imagined snap — rendered in HTML from the description above.
+            </p>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

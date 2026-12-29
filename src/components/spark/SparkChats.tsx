@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { ChevronRight, MessageCircle } from 'lucide-react';
 import type { Character, Chat } from '../../types';
-import { SPARK_SKINS, deriveProfile, sparkChats, sparkPreviewText, unreadCount } from '../../lib/spark';
+import { sparkChats, sparkPreviewText, unreadCount } from '../../lib/spark';
 import { cx, formatRelative } from '../../lib/util';
 import { useLibrary } from '../../store/library';
 import { useSpark } from '../../store/spark';
@@ -57,8 +57,6 @@ export function SparkChats() {
     <div className="min-h-0 flex-1 overflow-y-auto scroll-thin px-2.5 py-2" data-testid="spark-chat-list">
       <ul className="space-y-1">
         {list.map(({ chat, char, preview, unread, isTyping }) => {
-          const profile = deriveProfile(char);
-          const skin = profile.skin ?? 'spark';
           const last = chat.messages[chat.messages.length - 1];
           const time = last ? formatRelative(last.createdAt) : '';
           return (
@@ -80,11 +78,8 @@ export function SparkChats() {
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-baseline gap-2">
-                    <span className={cx('truncate text-sm font-semibold', unread > 0 ? 'text-white' : 'text-zinc-100')}>{char.name}</span>
-                    <span className="shrink-0 text-[9px] tracking-wider text-zinc-500 uppercase">
-                      {SPARK_SKINS[skin].name}
-                    </span>
-                    <span className="ml-auto shrink-0 text-[10.5px] text-zinc-500">{time}</span>
+                    <span className={cx('min-w-0 flex-1 truncate text-sm font-semibold', unread > 0 ? 'text-white' : 'text-zinc-100')}>{char.name}</span>
+                    <span className="shrink-0 text-[10.5px] text-zinc-500">{time}</span>
                   </div>
                   {isTyping ? (
                     <span className="mt-0.5 block text-[12.5px] font-medium text-rose-300">typing…</span>

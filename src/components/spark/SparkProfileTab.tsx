@@ -7,6 +7,7 @@ import { useSettings } from '../../store/settings';
 import { useSpark } from '../../store/spark';
 import { useUi } from '../../store/ui';
 import { NumInput, Toggle, inputCls, textareaCls } from '../ui';
+import { RoutePicker } from '../RoutePicker';
 import { SKIN_GRADIENT } from './SparkVisuals';
 
 /* ------------------------------------------------------------------ */
@@ -89,7 +90,7 @@ export function SparkProfileTab() {
 
   return (
     <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-4 py-4" data-testid="spark-profile-tab">
-      <div className="space-y-4 pb-4">
+      <div className="mx-auto w-full max-w-[720px] space-y-4 pb-4">
         {/* you */}
         <section className="rounded-3xl border border-white/[0.07] bg-white/[0.03] p-4">
           <div className="flex items-center gap-3.5">
@@ -106,8 +107,8 @@ export function SparkProfileTab() {
                   </div>
                 )}
               </div>
-              <span className="absolute -right-1.5 -bottom-1.5 grid h-7 w-7 place-items-center rounded-full border-2 border-[#0f0f1b] text-sm" style={{ background: SKIN_GRADIENT.spark }}>
-                <span aria-hidden>🔥</span>
+              <span className="absolute -right-1.5 -bottom-1.5 grid h-7 w-7 place-items-center rounded-full border-2 border-[#0f0f1b] text-white" style={{ background: SKIN_GRADIENT.spark }}>
+                <Flame size={13} aria-hidden />
               </span>
             </div>
             <div className="min-w-0 flex-1">
@@ -257,6 +258,69 @@ export function SparkProfileTab() {
                 className="w-16"
               />
             </div>
+          </div>
+        </section>
+
+        {/* models & connections */}
+        <section className="rounded-3xl border border-white/[0.07] bg-white/[0.03] p-4">
+          <h3 className="font-display text-base font-semibold text-white">Models &amp; connections</h3>
+          <p className="mt-1 text-[11.5px] leading-relaxed text-zinc-500">
+            Which connection profile (and optional model) each Spark job runs on. Blank = same as your chat connection.
+          </p>
+          <div className="mt-3 space-y-4">
+            <div>
+              <div className="mb-1.5 text-[10.5px] font-semibold tracking-wide text-zinc-400 uppercase">
+                Spark chat — openers, replies, follow-ups
+              </div>
+              <RoutePicker task="spark" title="Spark chat" />
+            </div>
+            <div className="border-t border-white/[0.06] pt-3">
+              <div className="mb-1.5 text-[10.5px] font-semibold tracking-wide text-zinc-400 uppercase">
+                AI profile writer
+              </div>
+              <RoutePicker task="sparkProfile" title="Profile writer" />
+            </div>
+            <div className="border-t border-white/[0.06] pt-3">
+              <div className="mb-1.5 text-[10.5px] font-semibold tracking-wide text-zinc-400 uppercase">
+                Hidden status tracker
+              </div>
+              <RoutePicker task="sparkStatus" title="Status tracker" />
+            </div>
+          </div>
+        </section>
+
+        {/* hidden status */}
+        <section className="rounded-3xl border border-white/[0.07] bg-white/[0.03] p-4">
+          <h3 className="font-display text-base font-semibold text-white">Hidden status tracking</h3>
+          <p className="mt-1 text-[11.5px] leading-relaxed text-zinc-500">
+            After every reply a small side request updates what the character really thinks of you — interest, trust,
+            mood, red flags and a secret note. It steers how they text (warm up, cool off, hold back); the numbers never
+            appear in the chat. You can peek at it when you turn on “Reveal”.
+          </p>
+          <div className="mt-3 space-y-3.5">
+            <Toggle
+              checked={spark.statusEnabled !== false}
+              onChange={(v) => patchCfg({ statusEnabled: v })}
+              label="Track hidden status"
+              hint="Runs on the Status tracker connection after each delivered reply. Off = no extra calls and no status steering."
+            />
+            <Toggle
+              checked={spark.showStatus === true}
+              onChange={(v) => patchCfg({ showStatus: v })}
+              label="Reveal hidden status in chat"
+              hint="Adds a pulse button in the chat header: interest & trust bars, mood, stage, red flags and secret notes."
+            />
+            <label className="block">
+              <span className="mb-1 block text-[10.5px] font-medium tracking-wide text-zinc-500 uppercase">Tracker prompt</span>
+              <textarea
+                value={spark.statusPrompt || ''}
+                onChange={(e) => patchCfg({ statusPrompt: e.target.value })}
+                rows={5}
+                aria-label="Status tracker prompt"
+                className={textareaCls}
+              />
+              <span className="mt-1 block text-[10.5px] text-zinc-500">{'{{char}} and {{user}} are substituted with the match’s names.'}</span>
+            </label>
           </div>
         </section>
 

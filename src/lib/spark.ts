@@ -10,6 +10,8 @@ import type {
   SparkConfig,
   SparkMedia,
   SparkSkin,
+  SparkStage,
+  SparkStatus,
 } from '../types';
 import { generateReply, reasoningHeadroom } from './llm';
 import { uid } from './util';
@@ -66,6 +68,19 @@ export const SPARK_SKINS: Record<SparkSkin, SparkSkinInfo> = {
 
 export const SPARK_MARK = '[Spark dating app';
 
+export const SPARK_STATUS_MARK = '[Spark status tracker]';
+
+export const DEFAULT_SPARK_STATUS_PROMPT = `You are the hidden status tracker for a dating-app chat. After each exchange you privately update how {{char}} feels about {{user}}.
+
+Read the recent SMS conversation (both sides) and the current status, then judge honestly:
+- interest (0-100): how drawn to {{user}} {{char}} is. Most turns move it by a few points: at most +8, at worst -10.
+- trust (0-100): how safe and open {{char}} feels. Most turns change it by at most +6 / -8. Lies, pushiness or thoughtlessness lower it; listening and honesty raise it.
+- mood: one or two words for {{char}}'s mood right now (e.g. "amused", "intrigued", "annoyed", "flustered").
+- redFlags: things {{user}} said or did that bothered {{char}} (short phrases, cumulative — keep old ones unless clearly resolved; [] when none).
+- notes: ONE short sentence, from {{char}}'s side, what {{char}} secretly thinks about {{user}} right now (specific to the conversation, honest, never flattering for nothing).
+
+Never reward dull or rude messages with jumps; slow-burn honesty raises trust, charm and humour raise interest. Respond with ONLY valid JSON, no fences: {"interest":62,"trust":48,"mood":"amused","redFlags":[],"notes":"…"}`;
+
 export const DEFAULT_SPARK: SparkConfig = {
   age: null,
   city: '',
@@ -75,6 +90,9 @@ export const DEFAULT_SPARK: SparkConfig = {
   doubleTextDelay: 75,
   maxFollows: 2,
   swiped: {},
+  statusEnabled: true,
+  showStatus: false,
+  statusPrompt: DEFAULT_SPARK_STATUS_PROMPT,
 };
 
 /* ------------------------------------------------------------------ */
@@ -360,6 +378,9 @@ export function clampSparkConfig(current: SparkConfig | undefined, persisted: Pa
     doubleTextDelay: Number.isFinite(delay) ? clampNum(Math.round(delay), 20, 1800) : DEFAULT_SPARK.doubleTextDelay,
     maxFollows: Number.isFinite(maxFollows) ? clampNum(Math.round(maxFollows), 1, 5) : DEFAULT_SPARK.maxFollows,
     swiped,
+    statusEnabled: typeof p.statusEnabled === 'boolean' ? p.statusEnabled : base.statusEnabled !== false,
+    showStatus: typeof p.showStatus === 'boolean' ? p.showStatus : base.showStatus === true,
+    statusPrompt: String(p.statusPrompt ?? base.statusPrompt ?? DEFAULT_SPARK_STATUS_PROMPT).slice(0, 6000),
   };
 }
 
@@ -433,7 +454,7 @@ export function cleanSms(input: string, speaker?: string): string {
   }
   t = t.replace(/[ \t]+/g, ' ').replace(/\n+/g, ' ').trim();
   if (!t || /^[.…\-–—]+$/.test(t)) return '';
-  return t.length > 400 ? t.slice(0, 399).trimEnd() + '…' : t;
+  return t.length > 1000 ? t.slice(0, 999).trimEnd() + '…' : t;
 }
 
 function bubbleFromUnknown(it: unknown, speaker?: string): SparkBubble | null {
@@ -474,7 +495,7 @@ function finalizeBubbles(list: SparkBubble[]): SparkBubble[] {
   let media = 0;
   let prevText = '';
   for (const b of list) {
-    if (out.length >= 5) break;
+    if (out.length >= 6) break;
     if (b.kind === 'text') {
       const t = cleanSms(b.text);
       if (!t || t === prevText) continue;
@@ -554,6 +575,7 @@ export function parseSparkReply(raw: string, speaker?: string): SparkBubble[] {
     }
     const t = cleanSms(chunk, speaker);
     if (t) plain.push({ kind: 'text', text: t });
+    if (plain.length >= 6) break;
   }
   return finalizeBubbles(plain);
 }
@@ -602,6 +624,269 @@ export function sparkReadState(chat: Chat): 'seen' | 'delivered' | null {
 }
 
 /* ------------------------------------------------------------------ */
+/* burst rhythms — random message-count styles so texts don't repeat   */
+/* ------------------------------------------------------------------ */
+
+export type SparkBurst = 'single' | 'emoji' | 'pair' | 'burst' | 'long';
+
+export const SPARK_BURSTS: SparkBurst[] = ['single', 'emoji', 'pair', 'burst', 'long'];
+
+export const SPARK_BURST_LABEL: Record<SparkBurst, string> = {
+  single: 'one short message',
+  emoji: 'emoji reaction',
+  pair: 'two quick messages',
+  burst: 'rapid-fire 4–6 messages',
+  long: 'one long message',
+};
+
+const BURST_RULES: Record<SparkBurst, string> = {
+  single: 'Send exactly ONE short text bubble (under 120 characters). No photo or voice note this turn.',
+  emoji: 'Send 1–2 bubbles where ONE bubble is ONLY 1–2 emojis (e.g. "😏", "👀", "🔥🥺") and the other (optional) is a few words at most.',
+  pair: 'Send exactly TWO short bubbles (each under 140 characters).',
+  burst: 'Send 4–6 short rapid-fire bubbles in a row (each under 90 characters) — like you are typing fast and keep thinking of one more thing.',
+  long: 'Send exactly ONE longer message of 300–650 characters — a real paragraph (a story, a confession, a rant, something earnest). No other bubbles.',
+};
+
+const EMOJI_ONLY_RE = /^(?:\p{Extended_Pictographic}|\p{Emoji_Component}|\s)+$/u;
+
+/** Classifies the character's last turn so the next burst can deliberately differ. */
+export function sparkLastBurst(messages: ChatMessage[]): SparkBurst | null {
+  let i = messages.length - 1;
+  while (i >= 0 && messages[i].role !== 'assistant') i--;
+  if (i < 0) return null;
+  const end = i;
+  while (i >= 0 && messages[i].role === 'assistant' && end - i < 12) i--;
+  const run = messages.slice(i + 1, end + 1);
+  const texts = run.filter((m) => !m.sparkMedia).map((m) => (m.content || '').trim());
+  const totalChars = texts.reduce((n, t) => n + t.length, 0);
+  if (run.length === 1 && texts.length === 1 && EMOJI_ONLY_RE.test(texts[0])) return 'emoji';
+  if (run.length === 1 && totalChars >= 260) return 'long';
+  if (run.length <= 1) return 'single';
+  if (run.length === 2) return 'pair';
+  return 'burst';
+}
+
+/** Random burst style for this turn, never the same shape as the character's previous turn. */
+export function pickSparkBurst(messages: ChatMessage[], rnd: () => number = Math.random): SparkBurst {
+  const prev = sparkLastBurst(messages);
+  const pool = SPARK_BURSTS.filter((b) => b !== prev);
+  const r = Math.min(0.9999, Math.max(0, rnd()));
+  return pool[Math.floor(r * pool.length)] ?? 'pair';
+}
+
+export function sparkBurstInstruction(burst: SparkBurst): string {
+  return `BURST STYLE: ${burst}. ${BURST_RULES[burst]}`;
+}
+
+/* ------------------------------------------------------------------ */
+/* hidden match status — interest / trust / mood / red flags / notes   */
+/* ------------------------------------------------------------------ */
+
+export const SPARK_STAGE_LABEL: Record<SparkStage, string> = {
+  matched: 'Just matched',
+  chatting: 'Chatting',
+  flirting: 'Flirting',
+  crushing: 'Crushing hard',
+  smitten: 'Smitten',
+  cooling: 'Cooling off',
+};
+
+export function sparkStageFrom(interest: number, trust: number, msgCount: number): SparkStage {
+  if (msgCount === 0) return 'matched';
+  if (interest < 28) return 'cooling';
+  const avg = (interest + trust) / 2;
+  if (avg < 45) return 'chatting';
+  if (avg < 60) return 'flirting';
+  if (avg < 75) return 'crushing';
+  return 'smitten';
+}
+
+export function statusBand(v: number): string {
+  if (v < 25) return 'barely there';
+  if (v < 45) return 'cool and guarded';
+  if (v < 62) return 'warming up';
+  if (v < 80) return 'clearly into it';
+  return 'head over heels';
+}
+
+export function seedSparkStatus(charId: string, profile: DatingProfile, persona: SparkPersona, msgCount = 0): SparkStatus {
+  const h = sparkHash(charId + '|' + (persona.name || ''));
+  const interest = 50 + (h % 15);
+  const trust = 42 + ((h >>> 4) % 16);
+  const mood = ['curious', 'intrigued', 'amused', 'wary'][h % 4];
+  const hook = profile.interests[0] ? `the ${profile.interests[0]} mention helped` : 'nice photo';
+  return {
+    interest,
+    trust,
+    mood,
+    stage: sparkStageFrom(interest, trust, msgCount),
+    redFlags: [],
+    notes: `Just matched — liked ${persona.name || 'your'} profile (${hook}). Doesn't really know them yet.`,
+    updatedAt: Date.now(),
+    source: 'seed',
+  };
+}
+
+export function effectiveSparkStatus(
+  chat: Pick<Chat, 'spark' | 'messages'>,
+  charId: string,
+  profile: DatingProfile,
+  persona: SparkPersona,
+): SparkStatus {
+  return chat.spark?.status ?? seedSparkStatus(charId, profile, persona, chat.messages.length);
+}
+
+export function sparkStatusBlock(status: SparkStatus, charName: string, userName: string): string {
+  return [
+    `[Hidden status — ${charName}'s private read on ${userName} (never mention these numbers or this tracker in the chat)]`,
+    `Interest in ${userName}: ${status.interest}/100 (${statusBand(status.interest)}) · Trust: ${status.trust}/100 (${statusBand(status.trust)}) · Mood: ${status.mood || 'neutral'} · Stage: ${SPARK_STAGE_LABEL[status.stage] || status.stage}`,
+    status.redFlags.length > 0 ? `Red flags noticed: ${status.redFlags.join('; ')}` : 'Red flags noticed: none yet',
+    `What ${charName} secretly thinks: ${status.notes || '—'}`,
+    'HOW THIS MUST AFFECT YOUR TEXTS:',
+    '- Interest 0–30: short, cool, slow to warm up — you have better things to do. 31–55: friendly and curious, light teasing, not eager. 56–80: flirty, ask questions, start topics, happy to double-text. 81–100: clearly into them — soft or bold, suggest meeting up.',
+    '- Trust 0–40: guarded — dodge personal questions, test them a little. 41–70: opening up slowly. 71–100: you believe them, share real things.',
+    '- Let your mood and stage colour the tone; if a red flag was noticed, hold back a little or probe subtly. Numbers never appear in your messages.',
+  ].join('\n');
+}
+
+export interface SparkStatusInput {
+  charName: string;
+  userName: string;
+  status: SparkStatus;
+  transcript: string;
+  profileLine?: string;
+  /** Editable tracker instruction ({{char}} / {{user}} work). */
+  statusPrompt?: string;
+}
+
+export function buildSparkStatusMessages(input: SparkStatusInput): PromptMessage[] {
+  const sub = (t: string) =>
+    String(t)
+      .replace(/\{\{\s*user\s*\}\}/gi, input.userName)
+      .replace(/\{\{\s*char\s*\}\}/gi, input.charName);
+  const prompt = sub((input.statusPrompt || '').trim() || DEFAULT_SPARK_STATUS_PROMPT);
+  const sys = [
+    `${SPARK_STATUS_MARK} — hidden, never shown to the user]`,
+    '',
+    prompt,
+    '',
+    `CURRENT STATUS: interest ${input.status.interest}/100, trust ${input.status.trust}/100, mood "${input.status.mood}", stage ${SPARK_STAGE_LABEL[input.status.stage] || input.status.stage}.`,
+    input.status.notes ? `Previous secret note: ${input.status.notes}` : '',
+    input.status.redFlags.length > 0 ? `Existing red flags: ${input.status.redFlags.join('; ')}` : 'Existing red flags: none.',
+    input.profileLine ? `Profiles: ${input.profileLine}` : '',
+    '',
+    'Respond with ONLY valid JSON now: {"interest":N,"trust":N,"mood":"…","redFlags":[…],"notes":"…"}',
+  ].filter(Boolean);
+  const user = [
+    `Chat so far (oldest first — "${input.userName}" is the user, "${input.charName}" is the character you are tracking):`,
+    input.transcript || '(no messages yet)',
+    '',
+    'Update the hidden status as JSON.',
+  ].join('\n');
+  return [
+    { role: 'system', content: sys.join('\n') },
+    { role: 'user', content: user },
+  ];
+}
+
+export function parseSparkStatusUpdate(raw: string, prev: SparkStatus, msgCount: number): SparkStatus {
+  const obj = extractJsonObject(String(raw ?? ''));
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw new Error('The model did not return a status update.');
+  const o = obj as Record<string, unknown>;
+  const intNum = Number(o.interest);
+  const trustNum = Number(o.trust);
+  if (!Number.isFinite(intNum) || !Number.isFinite(trustNum)) throw new Error('The status update has no numbers.');
+  const interest = clampNum(Math.round(intNum), Math.max(0, prev.interest - 10), Math.min(100, prev.interest + 8));
+  const trust = clampNum(Math.round(trustNum), Math.max(0, prev.trust - 8), Math.min(100, prev.trust + 6));
+  const strip = (t: string) => stripMarkdown(String(t ?? '')).replace(/\*/g, '').replace(/\s+/g, ' ').trim();
+  const mood = strip(String(o.mood ?? '')).slice(0, 30) || prev.mood;
+  const rfRaw = Array.isArray(o.redFlags) ? o.redFlags : typeof o.redFlags === 'string' ? [o.redFlags] : [];
+  const fresh = rfRaw
+    .map((x) => strip(String(x ?? '')).slice(0, 60))
+    .filter((x) => x && !/^(none|n\/?a|no|nothing|-|—|\.)$/i.test(x));
+  const merged = [...prev.redFlags];
+  for (const f of fresh) {
+    const k = f.toLowerCase();
+    if (!merged.some((m) => m.toLowerCase() === k)) merged.push(f);
+  }
+  const notes = strip(String(o.notes ?? '')).slice(0, 240) || prev.notes;
+  return {
+    interest,
+    trust,
+    mood,
+    stage: sparkStageFrom(interest, trust, msgCount),
+    redFlags: merged.slice(0, 6),
+    notes,
+    updatedAt: Date.now(),
+    source: 'ai',
+  };
+}
+
+const HAS_EMOJI_RE = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
+
+export function fallbackStatusUpdate(prev: SparkStatus, lastUserText: string, msgCount: number): SparkStatus {
+  const t = (lastUserText || '').trim();
+  const words = t ? t.split(/\s+/).length : 0;
+  let interest = prev.interest;
+  let trust = prev.trust;
+  if (/[?？]\s*$/.test(t)) interest += 2;
+  if (HAS_EMOJI_RE.test(t)) {
+    interest += 1;
+    trust += 1;
+  }
+  if (words > 0 && words <= 1) interest -= 2;
+  if (words >= 8) {
+    trust += 2;
+    interest += 1;
+  }
+  interest = clampNum(interest, 0, 100);
+  trust = clampNum(trust, 0, 100);
+  const mood = words <= 1 ? prev.mood : /\?/.test(t) ? 'curious' : prev.mood;
+  return { ...prev, interest, trust, mood, stage: sparkStageFrom(interest, trust, msgCount), updatedAt: Date.now(), source: 'code' };
+}
+
+export async function generateSparkStatus(
+  settings: Settings,
+  input: SparkStatusInput,
+  prev: SparkStatus,
+  msgCount: number,
+  signal?: AbortSignal,
+): Promise<SparkStatus> {
+  const res = await generateReply(
+    {
+      ...settings,
+      stream: false,
+      generation: {
+        ...settings.generation,
+        temperature: 0.35,
+        topP: 0.9,
+        maxTokens: Math.min(900, 260 + reasoningHeadroom(settings)),
+        presencePenalty: 0,
+        frequencyPenalty: 0,
+      },
+    },
+    buildSparkStatusMessages(input),
+    { route: settings.taskRoutes?.sparkStatus ?? null, signal },
+  );
+  return parseSparkStatusUpdate(res.content, prev, msgCount);
+}
+
+/** Compact SMS transcript for the status tracker ("Hakai: …" / "Mirelle: …"), newest last. */
+export function sparkTranscript(messages: ChatMessage[], charName: string, userName: string, limit = 16): string {
+  const lines: string[] = [];
+  for (const m of messages) {
+    if (m.role !== 'user' && m.role !== 'assistant') continue;
+    let body = '';
+    if (m.sparkMedia?.type === 'photo') body = `[photo: ${m.sparkMedia.of || 'a picture'}${m.sparkMedia.caption ? ` — ${m.sparkMedia.caption}` : ''}]`;
+    else if (m.sparkMedia?.type === 'voice') body = `[voice note ${m.sparkMedia.sec ?? 6}s: “${m.sparkMedia.text ?? ''}”]`;
+    else body = (m.content || '').replace(/\s+/g, ' ').trim();
+    if (!body) continue;
+    lines.push(`${m.role === 'user' ? userName : charName}: ${body.slice(0, 500)}`);
+  }
+  return lines.slice(-limit).join('\n');
+}
+
+/* ------------------------------------------------------------------ */
 /* prompts                                                             */
 /* ------------------------------------------------------------------ */
 
@@ -639,6 +924,12 @@ export interface SparkPromptInput {
   /** Human-readable time since the character's last message (follow-up mode). */
   gap?: string;
   retryNote?: string;
+  /** Randomised message-count style for this turn. */
+  burst?: SparkBurst;
+  /** Hidden match status — steers tone and subtext. */
+  status?: SparkStatus;
+  /** Distance label shown on the profile. */
+  distance?: string;
 }
 
 export function buildSparkMessages(input: SparkPromptInput): PromptMessage[] {
@@ -653,7 +944,7 @@ export function buildSparkMessages(input: SparkPromptInput): PromptMessage[] {
     `Bio: ${profile.bio || '—'}`,
     `Interests: ${profile.interests.join(', ') || '—'}`,
     `Looking for: ${profile.lookingFor || '—'}`,
-    `Distance shown: ${info.distance(3, 212)}`,
+    `Distance shown: ${input.distance ?? info.distance(3, 212)}`,
   ].join('\n');
   const themBlock = [
     `Name: ${userName}`,
@@ -686,11 +977,14 @@ export function buildSparkMessages(input: SparkPromptInput): PromptMessage[] {
     `- You and ${userName} have NEVER MET. You matched on ${info.name} just now. You know each other only from these profiles and what you text. Their profile photo is the only idea you have of their face — they are a stranger, not someone from your story.`,
     '- Do not claim to know their life, job, home or friends — ask, guess playfully, find out. Do not call them by a title or name from your card unless it is theirs.',
     '- You may be from a kingdom, a starship, a modern city, another era — let your world colour your words naturally (what you eat, what your room looks like, what you carry), never as an info-dump. If our worlds differ, that is part of the fun: tease about it, be curious.',
+  );
+  if (input.status) sys.push('', sparkStatusBlock(input.status, charName, userName));
+  sys.push(
     '',
     'HOW YOU TEXT (strict — this is a texting app, NOT roleplay):',
     `- Write ONLY what ${charName} types to ${userName}. Every item you output becomes one separate chat bubble on their screen.`,
     '- NO narration, NO *asterisks*, NO (stage directions), NO third-person prose, NO describing actions like a novel. Feelings come through words, emojis, punctuation, photos and voice notes.',
-    '- Short and real: 1–4 bubbles per turn, usually 2–3, each under ~220 characters. Lowercase and casual is good; use contractions, your own rhythm, the odd typo.',
+    `- Short and real: 1–6 bubbles per turn, each under ~220 characters — but ALWAYS follow THIS TURN'S TEXTING STYLE below: some turns are one short bubble, one emoji, a 4–6 bubble burst, or one longer paragraph. Lowercase and casual is good; use contractions, your own rhythm, the odd typo.`,
     '- Sound like a real person on a dating app: playful, curious, specific, a little teasing. Match their energy and message length. Emojis now and then (not every bubble). Ask something back sometimes — never interview them, never be needy, never repeat yourself.',
     '- You can send pretend media instead of or beside text: a photo bubble {"photo":{"of":"what the picture shows","caption":"short caption"}} or a voice note {"voice":{"text":"what you say out loud","sec":6}} (sec 3–20). Use them now and then, roughly once every 2–4 turns, when it fits: a selfie, what you are doing right now, a view, a pet, a drink, your outfit, a sketch through the glass. Describe the picture concretely and in-world — it is shown as a cute imagined snapshot.',
     `- Never speak for ${userName}, never write their replies, never mention being an AI, a model, a prompt or a character card. Never break the spell.`,
@@ -698,7 +992,7 @@ export function buildSparkMessages(input: SparkPromptInput): PromptMessage[] {
     '',
     'REPLY FORMAT — valid JSON only. No markdown fences, no explanation, nothing outside the JSON:',
     '{"messages":[{"text":"first bubble"},{"text":"second bubble"},{"photo":{"of":"what the picture shows","caption":"short caption"}}]}',
-    'Use "voice":{"text":"words spoken","sec":6} instead of "photo" for a voice note. Allowed item shapes: {"text":"…"}, {"photo":{"of":"…","caption":"…"}}, {"voice":{"text":"…","sec":5}}. 1–4 items, at least one.',
+    'Use "voice":{"text":"words spoken","sec":6} instead of "photo" for a voice note. Allowed item shapes: {"text":"…"}, {"photo":{"of":"…","caption":"…"}}, {"voice":{"text":"…","sec":5}}. 1–6 items, at least one (a text item can be just emojis).',
   );
 
   if (input.mode === 'opener') {
@@ -716,6 +1010,12 @@ export function buildSparkMessages(input: SparkPromptInput): PromptMessage[] {
   } else {
     sys.push('', `RIGHT NOW: Reply to ${userName}'s latest message(s). 1–4 bubbles, JSON only.`);
   }
+  if (input.burst) {
+    sys.push(
+      '',
+      `THIS TURN'S TEXTING STYLE — randomised for variety, follow it exactly (do not slip back into a default rhythm): ${sparkBurstInstruction(input.burst)}`,
+    );
+  }
   if (input.retryNote) sys.push('', `NOTE: ${input.retryNote}`);
 
   const messages: PromptMessage[] = [{ role: 'system', content: sys.filter((l) => l !== '').join('\n') }];
@@ -732,7 +1032,7 @@ export function buildSparkMessages(input: SparkPromptInput): PromptMessage[] {
 }
 
 export interface SparkGenInput {
-  char: Pick<Character, 'name' | 'description' | 'personality' | 'scenario' | 'tags' | 'systemPrompt'>;
+  char: Pick<Character, 'id' | 'name' | 'description' | 'personality' | 'scenario' | 'tags' | 'systemPrompt'>;
   profile: DatingProfile;
   persona: SparkPersona;
   skin: SparkSkin;
@@ -742,11 +1042,18 @@ export interface SparkGenInput {
   maxFollows?: number;
   gap?: string;
   retryNote?: string;
+  burst?: SparkBurst;
 }
 
-/** One non-streaming Spark request on the active chat connection. */
+/** One non-streaming Spark request (Spark chat route, else active connection). */
 export async function generateSpark(settings: Settings, input: SparkGenInput, signal?: AbortSignal): Promise<SparkBubble[]> {
-  const messages = buildSparkMessages({ ...input, history: sparkHistoryPrompts(input.chat.messages) });
+  const messages = buildSparkMessages({
+    ...input,
+    history: sparkHistoryPrompts(input.chat.messages),
+    burst: input.burst ?? pickSparkBurst(input.chat.messages),
+    status: input.chat.spark?.status ?? seedSparkStatus(input.char.id, input.profile, input.persona, input.chat.messages.length),
+    distance: distanceLabel(input.char.id, input.profile),
+  });
   const res = await generateReply(
     {
       ...settings,
@@ -761,7 +1068,7 @@ export async function generateSpark(settings: Settings, input: SparkGenInput, si
       },
     },
     messages,
-    { signal },
+    { route: settings.taskRoutes?.spark ?? null, signal },
   );
   const bubbles = parseSparkReply(res.content, input.char.name);
   if (bubbles.length === 0) throw new Error('The model sent no message text.');
@@ -888,7 +1195,7 @@ export async function generateSparkProfile(
       },
     },
     buildSparkProfileMessages(input),
-    { signal },
+    { route: settings.taskRoutes?.sparkProfile ?? null, signal },
   );
   return parseSparkProfileDraft(res.content);
 }

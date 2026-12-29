@@ -79,6 +79,25 @@ function buildSparkReply(body) {
   if (/follow-up #/i.test(system)) {
     return JSON.stringify({ messages: [text('okay I’m just gonna say it — I had a good time talking to you 👀')] });
   }
+  const burst = /BURST STYLE: (\w+)/.exec(system)?.[1] ?? '';
+  if (burst === 'single') return JSON.stringify({ messages: [text('okay you have my attention 😏')] });
+  if (burst === 'emoji') return JSON.stringify({ messages: [text('😏')] });
+  if (burst === 'burst') {
+    return JSON.stringify({
+      messages: ['wait', 'no because', 'that’s actually kind of cute', 'ok moving on', 'what are you doing tonight?'].map(text),
+    });
+  }
+  if (burst === 'long') {
+    return JSON.stringify({
+      messages: [
+        text(
+          'okay fine, a real answer: I was going to say something clever and then I reread your message and completely forgot it, which never happens to me. ' +
+            'I keep a list of things I want to ask people and you just knocked three of them off in one text. ' +
+            'So now I am sitting here, mildly annoyed that you are interesting, deciding what to ask you next. Tell me something nobody else knows about you — I promise I will act normal about it.',
+        ),
+      ],
+    });
+  }
   const assistants = messages.filter((m) => m.role === 'assistant').length;
   if (assistants === 1) {
     return JSON.stringify({
@@ -123,6 +142,24 @@ function buildSparkProfileReply(system, userText) {
   });
 }
 
+function buildSparkStatusReply(body) {
+  const messages = Array.isArray(body.messages) ? body.messages : [];
+  const system = messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
+  const user = messages.filter((m) => m.role === 'user').map((m) => m.content).join('\n\n');
+  const im = /interest (\d+)\/100, trust (\d+)\/100/.exec(system);
+  const interest = Math.min(100, (im ? Number(im[1]) : 55) + 4);
+  const trust = Math.min(100, (im ? Number(im[2]) : 48) + 2);
+  const lastLine = user.split('\n').filter((l) => /: /.test(l)).slice(-1)[0] ?? '';
+  const rude = /\b(hate|stupid|shut up|idiot|boring)\b/i.test(lastLine);
+  return JSON.stringify({
+    interest: rude ? Math.max(0, interest - 8) : interest,
+    trust: rude ? Math.max(0, trust - 6) : trust,
+    mood: rude ? 'annoyed' : 'amused',
+    redFlags: rude ? ['rude message'] : [],
+    notes: rude ? 'That last message rubbed me the wrong way — I am reconsidering.' : `Their last text (${lastLine.slice(-60).trim() || 'hey'}) was actually funny; I want to know more.`,
+  });
+}
+
 function buildReply(body) {
   const messages = Array.isArray(body.messages) ? body.messages : [];
   const system = messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
@@ -136,6 +173,7 @@ function buildReply(body) {
 
   // Extension passes used by the mock for offline end-to-end tests
   if (/^\[Spark profile writer/m.test(system)) return buildSparkProfileReply(system, userText);
+  if (/^\[Spark status tracker/m.test(system)) return buildSparkStatusReply(body);
   if (/^\[Spark dating app/m.test(system)) return buildSparkReply(body);
   if (/^\[Seduction planner\]/m.test(system) || /Seduction planner\]/m.test(system)) {
     return JSON.stringify({
@@ -256,6 +294,8 @@ const server = createServer(async (req, res) => {
           max_tokens: body.max_tokens,
           reasoning: body.reasoning ?? null,
           lengthRule: (fullSystem.match(/at most \d+ words/) ?? [null])[0],
+          burst: (fullSystem.match(/BURST STYLE: (\w+)/) ?? [null])[1],
+          hasStatus: /\[Hidden status/.test(fullSystem),
           messageCount: body.messages?.length ?? 0,
           roles: (body.messages ?? []).map((m) => m.role[0]).join(''),
           system: (body.messages ?? []).find((m) => m.role === 'system')?.content?.slice(0, 300) ?? '',

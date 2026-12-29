@@ -316,6 +316,26 @@ export interface SparkMedia {
   sec?: number;
 }
 
+/** Relationship stage derived from a match's hidden interest/trust numbers. */
+export type SparkStage = 'matched' | 'chatting' | 'flirting' | 'crushing' | 'smitten' | 'cooling';
+
+/** Hidden status tracker for one Spark match — updated in the background after each reply. */
+export interface SparkStatus {
+  /** 0..100 how drawn the character is to you. */
+  interest: number;
+  /** 0..100 how safe / open they feel. */
+  trust: number;
+  /** One or two words, e.g. "amused". */
+  mood: string;
+  stage: SparkStage;
+  /** Things you did that bothered them (short phrases, cumulative). */
+  redFlags: string[];
+  /** One sentence: what the character secretly thinks about you right now. */
+  notes: string;
+  updatedAt: number;
+  source: 'seed' | 'ai' | 'code';
+}
+
 /** Per-chat Spark state stored on the chat. */
 export interface SparkChatState {
   matchedAt: number;
@@ -324,6 +344,8 @@ export interface SparkChatState {
   /** Consecutive unanswered follow-ups the character sent. */
   follows: number;
   followTimes?: number[];
+  /** Hidden status tracker of this match. */
+  status?: SparkStatus;
 }
 
 /** Spark mode settings (your own dating profile, follow-up behaviour, swiped cards). */
@@ -340,6 +362,12 @@ export interface SparkConfig {
   maxFollows: number;
   /** Cards already swiped: 'p' = passed, 'l' = liked. */
   swiped: Record<string, 'p' | 'l'>;
+  /** Track hidden status (interest, trust, mood, red flags, secret impression) after each reply. */
+  statusEnabled: boolean;
+  /** Show the hidden status in the chat header (off = tracker still steers the character, you just don't see it). */
+  showStatus: boolean;
+  /** Editable instruction for the hidden status tracker. */
+  statusPrompt: string;
 }
 
 export interface ExtensionsConfig {
@@ -539,6 +567,12 @@ export interface TaskRoutes {
   powers?: TaskRoute;
   /** Seduction campaign planner (Seduction extension). */
   seduction?: TaskRoute;
+  /** Spark dating-app chats (openers, replies, follow-ups). */
+  spark?: TaskRoute;
+  /** Spark AI dating-profile writer. */
+  sparkProfile?: TaskRoute;
+  /** Spark hidden match-status tracker. */
+  sparkStatus?: TaskRoute;
 }
 
 /**

@@ -504,14 +504,36 @@ cards changes.
   Bubbles arrive one by one behind a typing indicator, with timestamps, day separators and a Delivered → Seen
   receipt under your last message.
 - **Imagined media.** Emojis (pick from the Smile row), *photos* and *voice notes* are HTML only — no files or
-  synthesis. A photo bubble is a CSS "snapshot" (gradient + emoji motif picked from the description + its caption);
-  a voice note is a playable waveform with a duration and an `Aa` transcript toggle. The character sends these on
-  its own too; you can send them from the Image / Mic buttons above the composer.
+  synthesis. A photo bubble is a CSS "snapshot" (gradient + emoji motif picked from the description) with the **full
+  description of what the picture shows** printed under it next to the caption; tap the picture to open a big
+  full-screen viewer with the complete text. A voice note is a playable waveform with a duration and an `Aa`
+  transcript toggle. The character sends these on its own too; you can send them from the Image / Mic buttons above
+  the composer.
+- **Burst variety.** Message count is randomised every turn — sometimes exactly one short text, sometimes just an
+  emoji (`😏`), sometimes two quick bubbles, sometimes a rapid-fire burst of 4–6, sometimes one long paragraph
+  (300–650 characters). The style is picked in code (`pickSparkBurst`, never the same shape twice in a row) and
+  written into the prompt as `BURST STYLE: …` so the model stops settling into "always 3 messages".
+- **Hidden match status.** After every delivered reply a small side request (its own connection/model in the
+  settings) updates what the character privately thinks of you: **interest** and **trust** (0–100, clamped moves per
+  turn: interest −10..+8, trust −8..+6), **mood**, a derived **stage** (Just matched → Chatting → Flirting →
+  Crushing hard → Smitten / Cooling off), **red flags** (things you did that bothered them, cumulative) and a one-line
+  **secret note** ("what they secretly think"). The next reply gets this as a `[Hidden status …]` block with rules
+  for how it must colour their texts (cool at low interest, flirty at 56–80, smitten at 81+, guarded at low trust…)
+  — the numbers never appear in the chat. Defaults: tracking **on**, hidden. Spark → Profile → Hidden status tracking
+  can switch tracking off, turn on **Reveal hidden status in chat** (adds a pulse button in the chat header opening
+  the status sheet: bars, moods, red flags, secret notes, stage, manual Refresh) and edit the tracker prompt.
 - **They text first, and they follow up.** A fresh match's opener is generated when you open the chat. If you
   leave them on read, `useSpark.proactiveTick()` (every 15 s while Spark is open, plus once ~2.5 s after opening)
   asks matches whose last message is still unanswered and older than **Wait before a follow-up** (default 75 s) to
   send their own follow-up — up to **Max unanswered follow-ups** (default 2), reset when you reply. Canned
   fallbacks keep a chat alive if the model fails. Tune both in Spark → Profile (and switch double-texting off).
+- **Models & connections.** Spark → Profile → *Models & connections* has a connection-profile + optional model
+  picker for each job: **Spark chat** (openers, replies, follow-ups), **AI profile writer**, and **hidden status
+  tracker** (`taskRoutes.spark|sparkProfile|sparkStatus`; blank = same as your chat connection).
+- **Tablet layout.** At tablet widths the Spark frame widens to ~940 px: Discover shows the card on the left and the
+  full profile (full bio, every interest, looking-for, distance) on the right; an open chat becomes a two-pane
+  messenger with the matches list + brand column (and the tab bar) beside the conversation. Phones keep the
+  single-column app with the back button.
 - **Your profile.** Spark → Profile edits your own age, city, bio and interests (`settings.spark`, synced with
   settings); name and picture come from Settings → Persona. Chat list shows unread badges, "typing…" and previews
   like `📷 caption`, `🎤 Voice note · 0:07`; unmatch from the chat header (the profile returns to the deck).
@@ -587,7 +609,7 @@ src/
   components/       Sidebar, ChatHeader, ChatView, MessageItem, Composer, Welcome, Lightbox,
                     ConnectionTab (connections + task routing),
                     CharacterSheet, ChatsSheet, SettingsSheet, PromptEditor, ExtensionsTab, ui primitives
-tests/              vitest suites (cards, macros, prompt/worldinfo, chat, backup, llm, summarize, settings, empty-reply, presets, formatfix, greeting, sync, stats, dialogue) — 311 tests
+tests/              vitest suites (cards, macros, prompt/worldinfo, chat, backup, llm, summarize, settings, empty-reply, presets, formatfix, greeting, sync, stats, dialogue) — 327 tests
 tools/              build-samples.mjs, mock-llm.mjs, peek.mjs, pack-termux.py
 docs/screenshots/   README screenshots (demo data only)
 .github/workflows/  CI: typecheck, tests, build, server smoke test
@@ -601,7 +623,7 @@ termux-install.sh   Termux bootstrap
 
 ```bash
 npm run dev            # Vite dev server on http://127.0.0.1:5183
-npm test               # vitest (node) — 311 tests
+npm test               # vitest (node) — 327 tests
 npm run samples        # rebuild the two original starter cards + samples/index.json
 npm run build          # tsc --noEmit + vite build → dist/
 node tools/mock-llm.mjs  # OpenAI-compatible streaming mock on :8123 (logs to tools/mock-requests.jsonl)

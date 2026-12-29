@@ -5,7 +5,7 @@ import { SPARK_SKINS, deriveProfile, sparkChats, sparkDeck, unreadCount } from '
 import { useLibrary } from '../../store/library';
 import { useSettings } from '../../store/settings';
 import { useSpark } from '../../store/spark';
-import { SparkPhoto, SKIN_GRADIENT } from './SparkVisuals';
+import { SkinGlyph, SparkPhoto, SKIN_GRADIENT } from './SparkVisuals';
 import { SparkChat } from './SparkChat';
 import { SparkChats } from './SparkChats';
 import { SparkDiscover } from './SparkDiscover';
@@ -39,9 +39,19 @@ export function SparkApp() {
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-[75] flex items-stretch justify-center bg-[#05050a] sm:items-center sm:p-4" data-testid="spark-app">
-      <div className="relative flex h-full w-full flex-col overflow-hidden bg-[#0a0a14] sm:h-[min(900px,calc(100dvh-32px))] sm:max-w-[430px] sm:rounded-[34px] sm:border sm:border-white/10 sm:shadow-[0_30px_90px_rgba(0,0,0,.7)]">
+      <div className="relative flex h-full w-full flex-col overflow-hidden bg-[#0a0a14] sm:h-[min(900px,calc(100dvh-32px))] sm:max-w-[430px] sm:rounded-[34px] sm:border sm:border-white/10 sm:shadow-[0_30px_90px_rgba(0,0,0,.7)] md:max-w-[940px] md:rounded-[36px]">
         {activeChatId ? (
-          <SparkChat chatId={activeChatId} />
+          <div className="flex min-h-0 flex-1">
+            {/* tablets: matches column beside the conversation */}
+            <aside className="hidden w-[312px] shrink-0 flex-col border-r border-white/[0.07] bg-[#0a0a14] md:flex">
+              <SparkTopBar />
+              <SparkChats />
+              <SparkTabBar />
+            </aside>
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+              <SparkChat chatId={activeChatId} />
+            </div>
+          </div>
         ) : (
           <>
             <SparkTopBar />
@@ -76,21 +86,28 @@ export function SparkApp() {
 
 function SparkTopBar() {
   const tab = useSpark((s) => s.tab);
+  const activeChatId = useSpark((s) => s.activeChatId);
   const cards = useLibrary((s) => s.cards);
   const chats = useLibrary((s) => s.chats);
   const swiped = useSettings((s) => s.spark?.swiped ?? {});
 
   const skin: SparkSkin = useMemo(() => {
+    if (activeChatId) {
+      const chat = chats.find((c) => c.id === activeChatId);
+      const char = chat ? cards.find((c) => c.id === chat.characterId) : undefined;
+      if (char) return deriveProfile(char).skin ?? 'spark';
+    }
     const deck = sparkDeck(cards, swiped);
     if (deck[0]) return deriveProfile(deck[0]).skin ?? 'spark';
     return 'spark';
-  }, [cards, swiped]);
+  }, [cards, swiped, activeChatId, chats]);
   const info = SPARK_SKINS[skin];
   const deckCount = useMemo(() => sparkDeck(cards, swiped).length, [cards, swiped]);
   const matchCount = useMemo(() => sparkChats(chats).length, [chats]);
 
-  const subtitle =
-    tab === 'discover'
+  const subtitle = activeChatId
+    ? `chatting · ${info.name}`
+    : tab === 'discover'
       ? deckCount > 0
         ? `${deckCount} ${deckCount === 1 ? 'profile' : 'profiles'} nearby`
         : 'no new profiles — for now'
@@ -103,10 +120,10 @@ function SparkTopBar() {
   return (
     <header className="flex items-center gap-3 border-b border-white/[0.06] px-4 pt-4 pb-3 pr-14">
       <div
-        className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl text-lg shadow-lg"
+        className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl text-white shadow-lg"
         style={{ background: SKIN_GRADIENT[skin] }}
       >
-        <span aria-hidden>{info.glyph}</span>
+        <SkinGlyph skin={skin} size={18} />
       </div>
       <div className="min-w-0 flex-1">
         <div className="font-display text-[19px] leading-none font-semibold tracking-tight text-white">{info.name}</div>

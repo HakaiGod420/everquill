@@ -3,9 +3,13 @@ import { blankCharacter, normalizeCard } from '../src/lib/card';
 import { DEFAULT_SETTINGS } from '../src/lib/presets';
 import {
   DEFAULT_SPARK,
+  DEFAULT_SPARK_STATUS_PROMPT,
+  SPARK_BURSTS,
   SPARK_SKINS,
+  SPARK_STAGE_LABEL,
   buildSparkMessages,
   buildSparkProfileMessages,
+  buildSparkStatusMessages,
   bubbleToMessage,
   clampSparkConfig,
   cleanSms,
@@ -15,30 +19,42 @@ import {
   detectSkin,
   distanceLabel,
   excerpt,
+  effectiveSparkStatus,
   fallbackFollowUp,
   fallbackOpener,
+  fallbackStatusUpdate,
   gapText,
   generateSpark,
   generateSparkProfile,
+  generateSparkStatus,
   makeSparkChat,
   normalizeDatingProfile,
   parseSparkProfileDraft,
   parseSparkReply,
+  parseSparkStatusUpdate,
   personaFromSettings,
   photoEmoji,
+  pickSparkBurst,
   roleplayChats,
+  seedSparkStatus,
+  sparkBurstInstruction,
   sparkChatForChar,
   sparkChats,
   sparkDayLabel,
+  sparkLastBurst,
   sparkDeck,
   sparkHistoryPrompts,
   sparkPreviewText,
   sparkReadState,
+  sparkStageFrom,
+  sparkStatusBlock,
+  sparkTranscript,
+  statusBand,
   unreadCount,
   voiceWave,
 } from '../src/lib/spark';
 import { mergePersistedSettings } from '../src/store/settings';
-import type { Character, Chat, DatingProfile, SparkConfig } from '../src/types';
+import type { Character, Chat, ChatMessage, DatingProfile, SparkConfig } from '../src/types';
 
 function card(over: Partial<Character> = {}): Character {
   return { ...blankCharacter(), name: 'Mirelle', id: 'char_test', createdAt: 10, updatedAt: 10, ...over };
@@ -247,7 +263,7 @@ describe('spark — reply parsing & message helpers', () => {
     expect(marked[1]).toEqual({ kind: 'voice', text: 'I never do this, but hi', sec: 9 });
   });
 
-  it('drops empty/action-only bubbles, dedupes repeats, and caps 5 bubbles / 2 media', () => {
+  it('drops empty/action-only bubbles, dedupes repeats, and caps 6 bubbles / 2 media', () => {
     expect(parseSparkReply('   ')).toEqual([]);
     expect(parseSparkReply('*waves*')).toEqual([]);
     const many = JSON.stringify({
@@ -265,17 +281,18 @@ describe('spark — reply parsing & message helpers', () => {
       ],
     });
     const out = parseSparkReply(many);
-    expect(out.length).toBeLessThanOrEqual(5);
+    expect(out.length).toBeLessThanOrEqual(6);
     expect(out.filter((b) => b.kind !== 'text')).toHaveLength(2);
     // the voice note is dropped because two media bubbles already fill the media cap
-    expect(out.map((b) => (b.kind === 'text' ? b.text : b.kind))).toEqual(['one', 'photo', 'photo', 'two', 'three']);
+    expect(out.map((b) => (b.kind === 'text' ? b.text : b.kind))).toEqual(['one', 'photo', 'photo', 'two', 'three', 'four']);
   });
 
   it('cleanSms strips speaker labels and markdown', () => {
     expect(cleanSms('Mirelle: *sighs* **fine**', 'Mirelle')).toBe('fine');
     expect(cleanSms('assistant: hello')).toBe('hello');
     expect(cleanSms('"quoted"')).toBe('quoted');
-    expect(cleanSms('a'.repeat(500)).length).toBeLessThanOrEqual(400);
+    expect(cleanSms('a'.repeat(500))).toHaveLength(500);
+    expect(cleanSms('a'.repeat(1200)).length).toBeLessThanOrEqual(1000);
   });
 
   it('converts bubbles to chat messages and back into previews', () => {
@@ -548,6 +565,220 @@ describe('spark — AI dating-profile writer', () => {
       expect(seen!.system.startsWith('[Spark profile writer')).toBe(true);
       expect(seen!.lastUser).toContain('mention the dragon');
       expect(d).toEqual({ age: 31, tagline: 'knight (recovering)', bio: 'b', interests: ['a', 'b'], lookingFor: 'c' });
+    } finally {
+      globalThis.fetch = orig;
+    }
+  });
+});
+
+
+describe('spark — burst variety (random message counts)', () => {
+  const msg = (role: 'user' | 'assistant', content: string, ts: number): ChatMessage => ({ id: `m${ts}`, role, content, createdAt: ts });
+
+  it('classifies the last turn so the next burst differs', () => {
+    expect(sparkLastBurst([msg('user', 'hi', 1)])).toBeNull();
+    expect(sparkLastBurst([msg('assistant', 'hey', 1)])).toBe('single');
+    expect(sparkLastBurst([msg('assistant', '😏', 1)])).toBe('emoji');
+    expect(sparkLastBurst([msg('assistant', 'x'.repeat(300), 1)])).toBe('long');
+    expect(sparkLastBurst([msg('assistant', 'a', 1), msg('assistant', 'b', 2)])).toBe('pair');
+    expect(sparkLastBurst([msg('assistant', 'a', 1), msg('assistant', 'b', 2), msg('assistant', 'c', 3), msg('assistant', 'd', 4)])).toBe('burst');
+    // a media bubble is not a text bubble
+    expect(sparkLastBurst([{ id: 'p', role: 'assistant', content: 'cap', createdAt: 1, sparkMedia: { type: 'photo', of: 'sea' } }])).toBe('single');
+  });
+
+  it('picks a random style and never repeats the previous shape', () => {
+    const seen = new Set<string>();
+    for (let i = 0; i < 20; i++) {
+      const b = pickSparkBurst([], () => i / 20);
+      expect(SPARK_BURSTS).toContain(b);
+      seen.add(b);
+    }
+    expect(seen.size).toBeGreaterThanOrEqual(4);
+    const pairTurn = [msg('assistant', 'a', 1), msg('assistant', 'b', 2)];
+    for (const r of [0, 0.2, 0.4, 0.6, 0.8, 0.99]) {
+      expect(pickSparkBurst(pairTurn, () => r)).not.toBe('pair');
+    }
+    const burstTurn = [1, 2, 3, 4, 5].map((t) => msg('assistant', `b${t}`, t));
+    expect(pickSparkBurst(burstTurn, () => 0.5)).not.toBe('burst');
+  });
+
+  it('instructions describe each style and land in the prompt', () => {
+    expect(sparkBurstInstruction('emoji')).toContain('BURST STYLE: emoji');
+    expect(sparkBurstInstruction('long')).toContain('300–650');
+    expect(sparkBurstInstruction('burst')).toContain('4–6');
+    const c = card({ name: 'Mirelle' });
+    const p: DatingProfile = { age: 27, tagline: '', bio: '', interests: [], lookingFor: '', skin: 'spark' };
+    const base = buildSparkMessages({ char: c, profile: p, persona, skin: 'spark', mode: 'chat', history: [{ role: 'user', content: 'hey' }] });
+    expect(base[0].content).not.toContain('BURST STYLE');
+    const withBurst = buildSparkMessages({ char: c, profile: p, persona, skin: 'spark', mode: 'chat', history: [], burst: 'long' });
+    expect(withBurst[0].content).toContain("THIS TURN'S TEXTING STYLE");
+    expect(withBurst[0].content).toContain('BURST STYLE: long');
+    expect(withBurst[0].content).toContain('300–650 characters');
+  });
+
+  it('parses a single long message and up to six bubbles', () => {
+    const long = 'word '.repeat(140).trim();
+    const out = parseSparkReply(JSON.stringify({ messages: [{ text: long }] }));
+    expect(out).toHaveLength(1);
+    expect(out[0].kind === 'text' && out[0].text.length).toBeGreaterThan(500);
+    const six = parseSparkReply(JSON.stringify({ messages: ['a', 'b', 'c', 'd', 'e', 'f'].map((t) => ({ text: t })) }));
+    expect(six).toHaveLength(6);
+    const emoji = parseSparkReply('{"messages":[{"text":"😏"}]}');
+    expect(emoji).toEqual([{ kind: 'text', text: '😏' }]);
+  });
+});
+
+describe('spark — hidden match status', () => {
+  const baseStatus = () => ({
+    interest: 55,
+    trust: 48,
+    mood: 'curious',
+    stage: 'chatting' as const,
+    redFlags: [],
+    notes: 'Seems interesting.',
+    updatedAt: 1,
+    source: 'seed' as const,
+  });
+
+  it('derives stages and bands', () => {
+    expect(sparkStageFrom(50, 50, 0)).toBe('matched');
+    expect(sparkStageFrom(20, 50, 3)).toBe('cooling');
+    expect(sparkStageFrom(40, 30, 3)).toBe('chatting');
+    expect(sparkStageFrom(60, 50, 3)).toBe('flirting');
+    expect(sparkStageFrom(72, 62, 3)).toBe('crushing');
+    expect(sparkStageFrom(90, 85, 3)).toBe('smitten');
+    expect(SPARK_STAGE_LABEL.smitten).toBe('Smitten');
+    expect(statusBand(10)).toBe('barely there');
+    expect(statusBand(90)).toBe('head over heels');
+  });
+
+  it('seeds a stable starting status and prefers the stored one', () => {
+    const p: DatingProfile = { age: 27, tagline: '', bio: '', interests: ['books'], lookingFor: '', skin: 'spark' };
+    const a = seedSparkStatus('char_x', p, persona);
+    const b = seedSparkStatus('char_x', p, persona);
+    expect(a.interest).toBe(b.interest);
+    expect(a.interest).toBeGreaterThanOrEqual(50);
+    expect(a.interest).toBeLessThanOrEqual(64);
+    expect(a.trust).toBeGreaterThanOrEqual(42);
+    expect(a.trust).toBeLessThanOrEqual(57);
+    expect(a.source).toBe('seed');
+    expect(a.stage).toBe('matched');
+    expect(a.notes).toContain('Just matched');
+    const chat = makeSparkChat({ id: 'char_x', name: 'X' }, 1);
+    const stored = { ...a, interest: 77, notes: 'stored note', source: 'ai' as const };
+    chat.spark = { ...chat.spark!, status: stored };
+    expect(effectiveSparkStatus(chat, 'char_x', p, persona).notes).toBe('stored note');
+  });
+
+  it('builds the hidden status block and injects it into the Spark prompt', () => {
+    const st = { ...baseStatus(), interest: 68, trust: 41, mood: 'amused', redFlags: ['ignored my question about her cat'], notes: 'Funny, but a little careless.' };
+    const block = sparkStatusBlock(st, 'Mirelle', 'Hakai');
+    expect(block).toContain("[Hidden status — Mirelle's private read on Hakai");
+    expect(block).toContain('Interest in Hakai: 68/100 (clearly into it)');
+    expect(block).toContain('Trust: 41/100 (cool and guarded)');
+    expect(block).toContain('Mood: amused');
+    expect(block).toContain('Red flags noticed: ignored my question about her cat');
+    expect(block).toContain('What Mirelle secretly thinks: Funny, but a little careless.');
+    expect(block).toContain('81–100');
+    expect(block).toContain('never mention these numbers');
+    const c = card({ name: 'Mirelle' });
+    const p: DatingProfile = { age: 27, tagline: '', bio: '', interests: [], lookingFor: '', skin: 'spark' };
+    const msgs = buildSparkMessages({ char: c, profile: p, persona, skin: 'spark', mode: 'chat', history: [], status: st, distance: '3 km away' });
+    expect(msgs[0].content).toContain('[Hidden status — Mirelle');
+    expect(msgs[0].content).toContain('Distance shown: 3 km away');
+    expect(msgs[0].content).toContain('Red flags noticed: ignored my question about her cat');
+  });
+
+  it('builds the tracker request with macros resolved and the JSON schema', () => {
+    const [sys, user] = buildSparkStatusMessages({
+      charName: 'Mirelle', userName: 'Hakai', status: baseStatus(),
+      transcript: 'Hakai: hey 😏\nMirelle: you have my attention',
+      statusPrompt: 'Track {{char}} vs {{user}}.',
+    });
+    expect(sys.content.startsWith('[Spark status tracker]')).toBe(true);
+    expect(sys.content).toContain('Track Mirelle vs Hakai.');
+    expect(sys.content).not.toContain('{{char}}');
+    expect(sys.content).toContain('CURRENT STATUS: interest 55/100, trust 48/100, mood "curious"');
+    expect(sys.content).toContain('Previous secret note: Seems interesting.');
+    expect(sys.content).toContain('"redFlags"');
+    expect(user.content).toContain('"Hakai" is the user, "Mirelle" is the character');
+    expect(user.content).toContain('Hakai: hey 😏');
+    const [sysDefault] = buildSparkStatusMessages({ charName: 'Mirelle', userName: 'Hakai', status: baseStatus(), transcript: '' });
+    expect(sysDefault.content).toContain('You are the hidden status tracker');
+    expect(sysDefault.content).toContain('Mirelle');
+    expect(DEFAULT_SPARK_STATUS_PROMPT).toContain('{{user}}');
+  });
+
+  it('parses status updates, clamps moves and merges red flags', () => {
+    const prev = baseStatus();
+    const raw = '```json\n{"interest":90,"trust":90,"mood":"**Amused**","redFlags":["rude message","Rude message","none"],"notes":"  Actually funny.  "}\n```';
+    const next = parseSparkStatusUpdate(raw, prev, 4);
+    expect(next.interest).toBe(63); // 55 + 8 max
+    expect(next.trust).toBe(54); // 48 + 6 max
+    expect(next.mood).toBe('Amused');
+    expect(next.redFlags).toEqual(['rude message']);
+    expect(next.notes).toBe('Actually funny.');
+    expect(next.source).toBe('ai');
+    expect(next.stage).toBe(sparkStageFrom(63, 54, 4));
+    const low = parseSparkStatusUpdate('{"interest":0,"trust":0,"mood":"","redFlags":[],"notes":""}', { ...prev, redFlags: ['old flag'] }, 9);
+    expect(low.interest).toBe(45); // -10 max
+    expect(low.trust).toBe(40); // -8 max
+    expect(low.redFlags).toEqual(['old flag']); // cumulative, model [] does not erase
+    expect(low.mood).toBe('curious');
+    expect(low.notes).toBe('Seems interesting.');
+    expect(() => parseSparkStatusUpdate('nope', prev, 1)).toThrow();
+    expect(() => parseSparkStatusUpdate('{"mood":"x"}', prev, 1)).toThrow(/no numbers/);
+  });
+
+  it('falls back to code heuristics when the model fails', () => {
+    const prev = baseStatus();
+    expect(fallbackStatusUpdate(prev, 'are you free tonight?', 2)).toMatchObject({ interest: 57, trust: 48, source: 'code', mood: 'curious' });
+    expect(fallbackStatusUpdate(prev, '😏', 2)).toMatchObject({ interest: 54, trust: 49, mood: 'curious' });
+    expect(fallbackStatusUpdate(prev, 'k', 2)).toMatchObject({ interest: 53 });
+    const long = fallbackStatusUpdate(prev, 'I keep thinking about what you said at the market yesterday and I cannot sleep', 2);
+    expect(long.interest).toBe(56);
+    expect(long.trust).toBe(50);
+  });
+
+  it('formats the transcript for the tracker', () => {
+    const msgs: ChatMessage[] = [
+      { id: 'u1', role: 'user', content: 'hey there', createdAt: 1 },
+      { id: 'a1', role: 'assistant', content: '', createdAt: 2, sparkMedia: { type: 'photo', of: 'coffee', caption: 'morning' } },
+      { id: 'a2', role: 'assistant', content: 'so what are you up to', createdAt: 3 },
+      { id: 'u2', role: 'user', content: '', createdAt: 4, sparkMedia: { type: 'voice', text: 'nothing much', sec: 4 } },
+    ];
+    expect(sparkTranscript(msgs, 'Mirelle', 'Hakai')).toBe(
+      'Hakai: hey there\nMirelle: [photo: coffee — morning]\nMirelle: so what are you up to\nHakai: [voice note 4s: “nothing much”]',
+    );
+  });
+
+  it('generateSparkStatus runs on the sparkStatus route and parses the update', async () => {
+    let seen: { stream: boolean; model: string; system: string } | null = null;
+    const orig = globalThis.fetch;
+    globalThis.fetch = (async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body));
+      seen = { stream: body.stream, model: body.model, system: body.messages[0].content };
+      return new Response(
+        JSON.stringify({ choices: [{ message: { content: '{"interest":61,"trust":50,"mood":"flustered","redFlags":[],"notes":"Wait, they are kind of sweet."}' }, finish_reason: 'stop' }] }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }) as unknown as typeof fetch;
+    try {
+      const settings = {
+        ...DEFAULT_SETTINGS,
+        stream: true,
+        connections: [{ ...DEFAULT_SETTINGS.connections[0], apiKey: 'k', model: 'chat-model' }],
+        taskRoutes: { ...DEFAULT_SETTINGS.taskRoutes, sparkStatus: { connectionId: null, model: 'status-mini' } },
+      };
+      const out = await generateSparkStatus(
+        settings,
+        { charName: 'Mirelle', userName: 'Hakai', status: baseStatus(), transcript: 'Hakai: you look nice\nMirelle: thanks' },
+        baseStatus(),
+        3,
+      );
+      expect(seen).toMatchObject({ stream: false, model: 'status-mini' });
+      expect(seen!.system.startsWith('[Spark status tracker]')).toBe(true);
+      expect(out).toMatchObject({ interest: 61, trust: 50, mood: 'flustered', notes: 'Wait, they are kind of sweet.' });
     } finally {
       globalThis.fetch = orig;
     }

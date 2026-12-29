@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { Chat, DatingProfile, SparkBubble } from '../types';
+import type { Chat, DatingProfile, SparkBubble, SparkStatus } from '../types';
 import { dbDelete, dbPut } from '../lib/db';
 import {
   DEFAULT_SPARK,
@@ -7,13 +7,17 @@ import {
   deriveProfile,
   fallbackFollowUp,
   fallbackOpener,
+  fallbackStatusUpdate,
   gapText,
   generateSpark,
+  generateSparkStatus,
   makeSparkChat,
   normalizeDatingProfile,
   personaFromSettings,
+  seedSparkStatus,
   sparkChatForChar,
   sparkHash,
+  sparkTranscript,
 } from '../lib/spark';
 import { errorMessage, isAbortError } from '../lib/util';
 import { useLibrary } from './library';
@@ -23,6 +27,7 @@ import { useUi } from './ui';
 const controllers = new Map<string, AbortController>();
 const active = new Set<string>();
 const lastFailAt = new Map<string, number>();
+const statusRunning = new Set<string>();
 
 const sleep = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
@@ -76,6 +81,8 @@ interface SparkStore {
   ensureOpener: (chatId: string) => Promise<void>;
   send: (chatId: string, bubbles: SparkBubble[]) => Promise<void>;
   followUp: (chatId: string) => Promise<void>;
+  /** Updates the hidden match status (interest / trust / mood / red flags / secret notes). */
+  updateStatus: (chatId: string, opts?: { manual?: boolean }) => Promise<void>;
   markSeen: (chatId: string) => void;
   unmatch: (chatId: string) => void;
   resetDeck: () => void;
@@ -105,7 +112,13 @@ export const useSpark = create<SparkStore>()((set, get) => {
       busy: { ...s.busy, [chatId]: stillActive },
       typing: { ...s.typing, [chatId]: stillActive },
     }));
-    useLibrary.setState({ sparkBusy: active.size > 0 });
+    useLibrary.setState({ sparkBusy: active.size > 0 || statusRunning.size > 0 });
+  }
+
+  /** Queues a hidden-status refresh after a delivered reply (respects the statusEnabled setting). */
+  function scheduleStatus(chatId: string, ctrl: AbortController): void {
+    if (ctrl.signal.aborted) return;
+    void get().updateStatus(chatId);
   }
 
   const setTyping = (chatId: string, on: boolean) => set((s) => ({ typing: { ...s.typing, [chatId]: on } }));
@@ -203,6 +216,7 @@ export const useSpark = create<SparkStore>()((set, get) => {
         }
       } finally {
         end(chatId, ctrl);
+        scheduleStatus(chatId, ctrl);
       }
     },
 
@@ -236,6 +250,7 @@ export const useSpark = create<SparkStore>()((set, get) => {
         }
       } finally {
         end(chatId, ctrl);
+        scheduleStatus(chatId, ctrl);
       }
     },
 
@@ -307,6 +322,50 @@ export const useSpark = create<SparkStore>()((set, get) => {
         }
       } finally {
         end(chatId, ctrl);
+        scheduleStatus(chatId, ctrl);
+      }
+    },
+
+    updateStatus: async (chatId, opts) => {
+      const chat = currentChat(chatId);
+      if (!chat || chat.messages.length === 0) return;
+      const cfg = useSettings.getState().spark ?? DEFAULT_SPARK;
+      if (!cfg.statusEnabled && !opts?.manual) return;
+      if (statusRunning.has(chatId)) return;
+      const ctx = contextFor(chat);
+      if (!ctx) return;
+      const prev: SparkStatus =
+        chat.spark?.status ?? seedSparkStatus(chat.characterId, ctx.profile, ctx.persona, chat.messages.length);
+      statusRunning.add(chatId);
+      useLibrary.setState({ sparkBusy: true });
+      try {
+        const input = {
+          charName: ctx.char.name,
+          userName: ctx.persona.name,
+          status: prev,
+          transcript: sparkTranscript(chat.messages, ctx.char.name, ctx.persona.name, 16),
+          profileLine: `${ctx.char.name}: ${ctx.profile.tagline || '—'}; into ${ctx.profile.interests.slice(0, 4).join(', ') || '—'}. ${ctx.persona.name}: ${ctx.persona.bio || '—'}`,
+          statusPrompt: cfg.statusPrompt,
+        };
+        let next: SparkStatus;
+        try {
+          next = await generateSparkStatus(ctx.settings, input, prev, chat.messages.length);
+        } catch (err) {
+          if (isAbortError(err)) return;
+          const lastUser = [...chat.messages].reverse().find((m) => m.role === 'user');
+          next = fallbackStatusUpdate(prev, lastUser?.content ?? '', chat.messages.length);
+          if (opts?.manual) {
+            useUi.getState().toast(`Status tracker used the built-in fallback: ${errorMessage(err)}`, 'info');
+          }
+        }
+        const cur = currentChat(chatId);
+        if (cur) {
+          const sp = cur.spark ?? { matchedAt: cur.createdAt, follows: 0 };
+          putChat({ ...cur, spark: { ...sp, status: next } }, { touch: false });
+        }
+      } finally {
+        statusRunning.delete(chatId);
+        useLibrary.setState({ sparkBusy: active.size > 0 || statusRunning.size > 0 });
       }
     },
 
@@ -387,6 +446,7 @@ export const useSpark = create<SparkStore>()((set, get) => {
       for (const c of controllers.values()) c.abort();
       controllers.clear();
       active.clear();
+      statusRunning.clear();
       useLibrary.setState({ sparkBusy: false });
       set({ typing: {}, busy: {} });
     },

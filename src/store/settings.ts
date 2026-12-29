@@ -112,6 +112,9 @@ export function migrateConnections(
       thoughts: routeOf(p.taskRoutes?.thoughts),
       powers: routeOf(p.taskRoutes?.powers),
       seduction: routeOf(p.taskRoutes?.seduction),
+      spark: routeOf(p.taskRoutes?.spark),
+      sparkProfile: routeOf(p.taskRoutes?.sparkProfile),
+      sparkStatus: routeOf(p.taskRoutes?.sparkStatus),
     },
   };
 }
@@ -343,6 +346,9 @@ export const useSettings = create<SettingsStore>()(
           thoughts: clearIfDeleted(s.taskRoutes.thoughts ?? empty),
           powers: clearIfDeleted(s.taskRoutes.powers ?? empty),
           seduction: clearIfDeleted(s.taskRoutes.seduction ?? empty),
+          spark: clearIfDeleted(s.taskRoutes.spark ?? empty),
+          sparkProfile: clearIfDeleted(s.taskRoutes.sparkProfile ?? empty),
+          sparkStatus: clearIfDeleted(s.taskRoutes.sparkStatus ?? empty),
         };
         set({ connections, activeConnectionId, taskRoutes });
       },

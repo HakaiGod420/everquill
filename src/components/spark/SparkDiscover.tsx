@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Briefcase, Heart, Info, MapPin, RotateCcw, Star, X } from 'lucide-react';
-import { deriveProfile, distanceLabel, sparkDeck } from '../../lib/spark';
+import { SPARK_SKINS, deriveProfile, distanceLabel, sparkDeck } from '../../lib/spark';
 import { cx } from '../../lib/util';
 import { useLibrary } from '../../store/library';
 import { useSettings } from '../../store/settings';
 import { useSpark } from '../../store/spark';
 import { useUi } from '../../store/ui';
-import { SparkPhoto, SKIN_GRADIENT } from './SparkVisuals';
+import { SkinGlyph, SparkPhoto, SKIN_GRADIENT } from './SparkVisuals';
 
 /* ------------------------------------------------------------------ */
 /* Discover — the swipe deck                                           */
@@ -92,6 +92,7 @@ export function SparkDiscover() {
 
   const profile = deriveProfile(top);
   const skin = profile.skin ?? 'spark';
+  const info = SPARK_SKINS[skin];
   const dist = distanceLabel(top.id, profile);
   const dragging = drag?.id === top.id;
   const dx = dragging ? drag.dx : fly?.id === top.id ? (fly.dir === 'right' ? 640 : -640) : 0;
@@ -101,7 +102,9 @@ export function SparkDiscover() {
   const nopeOpacity = Math.min(1, Math.max(0, -dx / 90));
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col px-3.5 pt-3 pb-2">
+    <div className="flex min-h-0 flex-1 flex-col px-3.5 pt-3 pb-2 md:px-6 md:pt-4 md:pb-4">
+      <div className="flex min-h-0 flex-1 flex-col md:grid md:grid-cols-[minmax(0,430px)_minmax(260px,1fr)] md:gap-7">
+        <div className="flex min-h-0 flex-1 flex-col">
       {/* card stack */}
       <div className="relative min-h-0 flex-1" data-testid="spark-deck">
         {next && (
@@ -159,8 +162,8 @@ export function SparkDiscover() {
           {/* top row: app skin + info */}
           <div className="absolute inset-x-3 top-3 flex items-center justify-between">
             <span className="flex items-center gap-1.5 rounded-full border border-white/15 bg-black/40 px-2.5 py-1 text-[10px] font-medium text-white/90 backdrop-blur">
-              <span aria-hidden>{skin === 'mirror' ? '🪞' : skin === 'holo' ? '🛰️' : '🔥'}</span>
-              via {skin === 'mirror' ? 'Looking Glass' : skin === 'holo' ? 'NovaLink' : 'Spark'}
+              <SkinGlyph skin={skin} size={11} />
+              via {info.name}
             </span>
             <button
               type="button"
@@ -266,6 +269,53 @@ export function SparkDiscover() {
         </button>
       </div>
       <p className={cx('pb-0.5 text-center text-[10.5px] text-zinc-500')}>Swipe or tap — like to match, pass to move on</p>
+        </div>
+
+        {/* tablets: the full profile beside the card */}
+        <aside className="hidden min-h-0 flex-col justify-center md:flex" data-testid="spark-card-details">
+          <div className="scroll-thin max-h-full overflow-y-auto rounded-[28px] border border-white/[0.07] bg-white/[0.03] p-5">
+            <div className="flex items-center gap-2 text-[10px] font-semibold tracking-[0.2em] text-zinc-500 uppercase">
+              <SkinGlyph skin={skin} size={12} />
+              {info.name} · {info.tagline}
+            </div>
+            <h3 className="font-display mt-3 text-[26px] leading-tight font-semibold tracking-tight text-white">
+              {top.name}
+              {profile.age ? <span className="font-normal text-white/70">, {profile.age}</span> : null}
+            </h3>
+            {profile.tagline && <p className="mt-1 text-[13px] text-zinc-300">{profile.tagline}</p>}
+            <div className="mt-3 flex flex-wrap items-center gap-2 text-[11.5px] text-zinc-400">
+              <span className="flex items-center gap-1 rounded-full bg-white/[0.05] px-2 py-1">
+                <MapPin size={11} /> {dist}
+              </span>
+              <span className="rounded-full bg-white/[0.05] px-2 py-1">via {info.name}</span>
+            </div>
+            <div className="mt-4 text-[10px] font-semibold tracking-[0.2em] text-zinc-500 uppercase">About</div>
+            <p className="mt-1.5 text-[13px] leading-relaxed whitespace-pre-wrap text-zinc-200">{profile.bio}</p>
+            {profile.interests.length > 0 && (
+              <>
+                <div className="mt-4 text-[10px] font-semibold tracking-[0.2em] text-zinc-500 uppercase">Interests</div>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {profile.interests.map((it) => (
+                    <span key={it} className="rounded-full border border-white/10 bg-white/[0.05] px-2.5 py-1 text-[11.5px] text-zinc-200">
+                      {it}
+                    </span>
+                  ))}
+                </div>
+              </>
+            )}
+            {profile.lookingFor && (
+              <>
+                <div className="mt-4 text-[10px] font-semibold tracking-[0.2em] text-zinc-500 uppercase">Looking for</div>
+                <p className="mt-1.5 text-[13px] text-zinc-200">{profile.lookingFor}</p>
+              </>
+            )}
+            <p className="mt-4 rounded-2xl border border-white/[0.06] bg-black/20 px-3 py-2.5 text-[11px] leading-relaxed text-zinc-500">
+              Like ♥ to match or pass ✕ to move on — same card on the left. The ⓘ button on the card opens the full
+              profile so you can read or edit it.
+            </p>
+          </div>
+        </aside>
+      </div>
     </div>
   );
 }
