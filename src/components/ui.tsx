@@ -1,4 +1,5 @@
 import { useEffect, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { cx } from '../lib/util';
 import { useUi } from '../store/ui';
@@ -439,8 +440,10 @@ export function Modal({
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
 
-  if (!open) return null;
-  return (
+  if (!open || typeof document === 'undefined') return null;
+  // Portal to <body>: a `position: fixed` modal inside a panel with backdrop-filter (the stats HUD uses
+  // backdrop-blur-xl) would otherwise be contained by that ancestor and clipped to the panel on phones.
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4" role="dialog" aria-modal="true">
       <div className="anim-fade absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={onClose} />
       <div
@@ -470,7 +473,8 @@ export function Modal({
         <div className="scroll-thin min-h-0 flex-1 overflow-y-auto overscroll-contain">{children}</div>
         {footer && <div className="safe-bottom border-t border-white/[0.07] bg-black/20 px-5 py-3">{footer}</div>}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

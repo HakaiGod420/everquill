@@ -1,4 +1,4 @@
-import { BookUser, History, Menu, PanelLeftClose, PanelLeftOpen, SlidersHorizontal, SquarePen } from 'lucide-react';
+import { BookUser, History, Menu, MessageSquare, PanelLeftClose, PanelLeftOpen, SlidersHorizontal, SquarePen } from 'lucide-react';
 import { resolveTarget } from '../lib/llm';
 import { useLibrary } from '../store/library';
 import { useSettings } from '../store/settings';
@@ -23,6 +23,7 @@ export function ChatHeader() {
     return t.provider === 'custom' ? !!t.baseUrl && !!t.model : !!t.apiKey && !!t.model;
   });
   const sidebarHidden = useSettings((s) => s.theme.sidebarHidden === true);
+  const messagingView = useSettings((s) => s.theme.reading === 'messaging');
   const updateTheme = useSettings((s) => s.updateTheme);
   const setSidebar = useUi((s) => s.setSidebar);
   const openSheet = useUi((s) => s.openSheet);
@@ -108,6 +109,13 @@ export function ChatHeader() {
             <BookUser size={18} />
           </IconButton>
         </div>
+        <IconButton
+          label={messagingView ? 'Roleplay view' : 'Messaging view'}
+          title={messagingView ? 'Switch to roleplay view' : 'Switch to messaging view'}
+          onClick={() => updateTheme({ reading: messagingView ? 'roleplay' : 'messaging' })}
+        >
+          <MessageSquare size={18} />
+        </IconButton>
         <IconButton label="Settings" title="Settings" onClick={() => openSheet('settings', 'connection')}>
           <SlidersHorizontal size={18} />
         </IconButton>

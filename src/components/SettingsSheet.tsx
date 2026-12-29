@@ -599,6 +599,21 @@ function AppearanceTab() {
           />
         </div>
         <div>
+          <div className="mb-1.5 text-sm text-zinc-200">Reading style</div>
+          <Segmented
+            value={t.reading === 'messaging' ? 'messaging' : 'roleplay'}
+            onChange={(v) => setT({ reading: v })}
+            options={[
+              { value: 'roleplay', label: 'Roleplay' },
+              { value: 'messaging', label: 'Messaging' },
+            ]}
+          />
+          <p className="mt-1 text-[11px] leading-relaxed text-zinc-500">
+            Messaging turns the thread into a chat-app view — left bubbles for {'{{char}}'}, right bubbles for you,
+            tighter spacing. The quick toggle also sits in the chat header.
+          </p>
+        </div>
+        <div>
           <div className="mb-1.5 text-sm text-zinc-200">Reading column</div>
           <Segmented
             value={t.chatWidth}

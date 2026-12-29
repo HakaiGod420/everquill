@@ -1,8 +1,9 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import { ArrowDown, ArrowUp, Check, ChevronDown, Copy, Loader2, Plus, RotateCcw, Sparkles, Trash2, X } from 'lucide-react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { ArrowDown, ArrowUp, Check, ChevronDown, Copy, Layers, Loader2, Plus, RotateCcw, Sparkles, Trash2, X } from 'lucide-react';
 import type { InjectRole, Preset } from '../types';
 import { blankPreset, freshBlock, getPreset, normalizeBlock } from '../lib/presets';
 import { generatePreset, type PresetGenMode } from '../lib/presetgen';
+import { collectLegoPieces, presetFromLegoPieces } from '../lib/presetlego';
 import { cx, errorMessage } from '../lib/util';
 import { useSettings } from '../store/settings';
 import { useUi } from '../store/ui';
@@ -89,6 +90,35 @@ export function PromptTab() {
   const [aiText, setAiText] = useState('');
   const [aiBusy, setAiBusy] = useState(false);
   const [aiErr, setAiErr] = useState<string | null>(null);
+  const [legoOpen, setLegoOpen] = useState(false);
+  const [legoPicked, setLegoPicked] = useState<string[]>([]);
+  const [legoName, setLegoName] = useState('');
+  const [legoQuery, setLegoQuery] = useState('');
+  const legoPieces = useMemo(() => collectLegoPieces(s.presets), [s.presets]);
+  const legoVisible = useMemo(() => {
+    const q = legoQuery.trim().toLowerCase();
+    if (!q) return legoPieces;
+    return legoPieces.filter(
+      (p) => p.label.toLowerCase().includes(q) || p.content.toLowerCase().includes(q) || p.sources.some((n) => n.toLowerCase().includes(q)),
+    );
+  }, [legoPieces, legoQuery]);
+
+  const toggleLego = (key: string) =>
+    setLegoPicked((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
+
+  const createFromLego = () => {
+    const picked = legoPieces.filter((p) => legoPicked.includes(p.key));
+    if (picked.length === 0) return;
+    const made = presetFromLegoPieces(legoName, picked);
+    s.addPreset(made);
+    s.selectPreset(made.id);
+    setLegoOpen(false);
+    setLegoPicked([]);
+    setLegoName('');
+    setLegoQuery('');
+    setOpen(new Set<SectionId>(['blocks', 'system']));
+    toast(`Preset “${made.name}” built from ${picked.length} saved rule${picked.length === 1 ? '' : 's'} — selected now.`, 'ok');
+  };
 
   // Switching presets: collapse editors so the list reads cleanly from the top.
   useEffect(() => {
@@ -238,6 +268,9 @@ export function PromptTab() {
           <Button variant="soft" size="sm" onClick={() => setAiOpen((v) => !v)} title="Build a new preset with AI">
             <Sparkles size={14} /> Build with AI
           </Button>
+          <Button variant="soft" size="sm" onClick={() => setLegoOpen((v) => !v)} title="Build a preset from rules you already have">
+            <Layers size={14} /> From saved rules
+          </Button>
           {s.presets.length > 1 &&
             (confirmDelete ? (
               <span className="inline-flex items-center gap-1 rounded-xl border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-[11px] text-rose-200">
@@ -265,6 +298,110 @@ export function PromptTab() {
             Built-in preset — edits save automatically. Duplicate it for a separate variant, or reset it with Data →
             Restore default presets.
           </p>
+        )}
+
+        {legoOpen && (
+          <div className="anim-rise mt-3 space-y-3 rounded-2xl border border-white/10 bg-white/[0.035] p-3">
+            <div className="flex items-start gap-2">
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-medium text-zinc-100">Build a preset from saved rules</div>
+                <p className="mt-0.5 text-[11px] leading-relaxed text-zinc-500">
+                  Pick rules like LEGO pieces from any preset you have — built-in, custom, or generated earlier. They are
+                  copied into a new custom preset that stays fully editable.
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close saved-rules builder"
+                onClick={() => setLegoOpen(false)}
+                className="tap-highlight grid h-8 w-8 shrink-0 place-items-center rounded-lg text-zinc-400 hover:bg-white/10 hover:text-white"
+              >
+                <X size={15} />
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <input
+                aria-label="New preset name"
+                className={`${inputCls} min-w-0 flex-1 text-[12.5px]`}
+                placeholder="Name for the new preset"
+                value={legoName}
+                onChange={(e) => setLegoName(e.target.value)}
+              />
+              <input
+                aria-label="Search saved rules"
+                className={`${inputCls} min-w-0 flex-1 text-[12.5px]`}
+                placeholder="Search rules or presets…"
+                value={legoQuery}
+                onChange={(e) => setLegoQuery(e.target.value)}
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-[11px] text-zinc-500">
+              <span>
+                {legoPieces.length} saved rule{legoPieces.length === 1 ? '' : 's'} · {legoPicked.length} selected
+              </span>
+              <button
+                type="button"
+                onClick={() => setLegoPicked(legoVisible.map((p) => p.key))}
+                className="rounded-lg border border-white/10 px-2 py-0.5 text-zinc-300 hover:bg-white/[0.06]"
+              >
+                Select all shown
+              </button>
+              <button
+                type="button"
+                onClick={() => setLegoPicked([])}
+                className="rounded-lg border border-white/10 px-2 py-0.5 text-zinc-300 hover:bg-white/[0.06]"
+              >
+                Clear
+              </button>
+            </div>
+            <div className="scroll-thin max-h-[22rem] space-y-1.5 overflow-y-auto pr-0.5">
+              {legoVisible.length === 0 && (
+                <p className="rounded-xl border border-dashed border-white/10 px-3 py-4 text-center text-[11.5px] text-zinc-500">
+                  No saved rules match.
+                </p>
+              )}
+              {legoVisible.map((p) => {
+                const on = legoPicked.includes(p.key);
+                return (
+                  <button
+                    key={p.key}
+                    type="button"
+                    role="checkbox"
+                    aria-checked={on}
+                    aria-label={`Rule ${p.label}`}
+                    onClick={() => toggleLego(p.key)}
+                    className={cx(
+                      'tap-highlight flex w-full items-start gap-2.5 rounded-xl border px-2.5 py-2 text-left transition',
+                      on ? 'border-accent-soft bg-accent-soft' : 'border-white/[0.07] bg-black/20 hover:bg-white/[0.04]',
+                    )}
+                  >
+                    <span
+                      className={cx(
+                        'mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded border',
+                        on ? 'border-transparent bg-white/85 text-black' : 'border-white/25 text-transparent',
+                      )}
+                    >
+                      <Check size={11} strokeWidth={3} />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[12.5px] font-medium text-zinc-100">{p.label}</span>
+                        <span className={cx('rounded-full border px-1.5 py-px text-[9.5px] font-medium', ROLE_CHIP[p.role])}>
+                          {ROLE_LABEL[p.role]}
+                        </span>
+                        {p.mode === 'chat' && <span className="text-[10px] text-zinc-500">depth {p.depth}</span>}
+                        <span className="text-[10px] text-zinc-500">· {p.sources.slice(0, 2).join(', ')}{p.sources.length > 2 ? ` +${p.sources.length - 2}` : ''}</span>
+                      </span>
+                      <span className="mt-0.5 line-clamp-2 block text-[11px] leading-snug text-zinc-400">{p.content}</span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            <Button variant="primary" size="sm" onClick={createFromLego} disabled={legoPicked.length === 0}>
+              <Layers size={14} /> Create preset from {legoPicked.length} selected
+            </Button>
+          </div>
         )}
 
         {aiOpen && (

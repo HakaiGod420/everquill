@@ -445,6 +445,7 @@ export const DEFAULT_SETTINGS: Settings = {
     showAvatars: true,
     showTimestamps: false,
     showReasoning: true,
+    reading: 'roleplay',
     sidebarHidden: false,
   },
 };
