@@ -32,7 +32,7 @@ export interface BuildPromptInput {
    * Live state blocks from the extension system (RPG stats, Chat tracker). Injected at depth 0 as
    * system messages just before the [Voice check] / tail instruction, so they are the freshest context.
    */
-  state?: { rpg?: string; tracker?: string };
+  state?: { rpg?: string; tracker?: string; scheme?: string };
 }
 
 export interface BuiltPrompt {
@@ -226,6 +226,9 @@ export function buildPrompt(input: BuildPromptInput): BuiltPrompt {
   }
   if (input.state?.rpg?.trim()) {
     injections.push({ content: sub(input.state.rpg), role: 'system', depth: 0, order: -3 });
+  }
+  if (input.state?.scheme?.trim()) {
+    injections.push({ content: sub(input.state.scheme), role: 'system', depth: 0, order: -5 });
   }
   if (input.tailSystem?.trim()) {
     injections.push({ content: sub(input.tailSystem), role: 'system', depth: 0, order: -1 });

@@ -19,6 +19,7 @@ import { errorMessage, isAbortError, truncate, uid } from '../lib/util';
 import { effectiveInnerSelves, generateInner, innerPassHasActivity, rollInnerAppearance, stateBeforeMessage } from '../lib/innerself';
 import { generateThoughts, thoughtsInputFrom, worldSettingForThoughts } from '../lib/thoughts';
 import { powersForThoughts } from '../lib/powers';
+import { buildSeductionBlock, fallbackScheme, planSeduction, seedScheme } from '../lib/seduction';
 import type { InnerSelfMessageData, InnerSelfState } from '../types';
 import { useSettings } from './settings';
 import { useUi } from './ui';
@@ -83,8 +84,17 @@ function removeMessage(chatId: string, msgId: string): void {
 interface PromptContext {
   history: HistoryTurn[];
   summary?: { text: string };
-  /** Live state blocks of the RPG stats / Chat tracker extensions (depth-0 injections). */
-  state?: { rpg?: string; tracker?: string };
+  /** Live state blocks of the RPG stats / Chat tracker / Seduction extensions (depth-0 injections). */
+  state?: { rpg?: string; tracker?: string; scheme?: string };
+}
+
+/** The effective seduction campaign state of a chat (its saved plan, or an instant code seed). */
+function effectiveScheme(chat: Chat, charName: string, userName: string): { block: string; state: ReturnType<typeof seedScheme> } | null {
+  const st = useSettings.getState();
+  const cfg = st.extensions.seduction;
+  if (!cfg?.enabled) return null;
+  const state = chat.scheme ?? seedScheme(cfg, chat.rpg as unknown as Record<string, unknown>);
+  return { block: buildSeductionBlock(state, cfg, charName, userName), state };
 }
 
 /**
@@ -101,10 +111,12 @@ function promptContext(chat: Chat, upto: ChatMessage[]): PromptContext {
   const userName = st.userName.trim() || 'Traveler';
   const rpg = statsBlock('rpg', st.extensions.rpg, chat.rpg, charName, userName);
   const tracker = statsBlock('tracker', st.extensions.tracker, chat.tracker, charName, userName);
+  const scheme = effectiveScheme(chat, charName, userName)?.block ?? '';
+  const state = rpg || tracker || scheme ? { rpg: rpg || undefined, tracker: tracker || undefined, scheme: scheme || undefined } : undefined;
   return {
     history: visibleHistory(kept),
     summary: summary ? { text: summary } : undefined,
-    state: rpg || tracker ? { rpg: rpg || undefined, tracker: tracker || undefined } : undefined,
+    state,
   };
 }
 
@@ -362,10 +374,60 @@ async function writeThoughtsFor(chatId: string, msgId: string): Promise<void> {
       worldSetting: worldSettingForThoughts(settings, char, sceneText),
       powers: powersForThoughts(settings.extensions.powers),
       stats: statsBlock('rpg', settings.extensions.rpg, chat.rpg, char.name, settings.userName.trim() || 'Traveler'),
+      scheme: effectiveScheme(chat, char.name, settings.userName.trim() || 'Traveler')?.block,
     });
     attachThoughts(chatId, msgId, text, reply);
   } catch {
     /* thoughts are optional — stay silent on failure */
+  }
+}
+
+/**
+ * Seduction extension: after a reply, the strategist model plans the next move of {{char}}'s campaign
+ * (own connection profile via taskRoutes.seduction). Code clamps the numbers and picks a fresh tactic
+ * when the model fails, so the campaign always keeps moving.
+ */
+async function runSeductionPlanner(chatId: string): Promise<void> {
+  try {
+    const settings = useSettings.getState();
+    const cfg = settings.extensions.seduction;
+    if (!cfg?.enabled) return;
+    const lib = useLibrary.getState();
+    const chat = lib.chats.find((c) => c.id === chatId);
+    const char = chat ? lib.cards.find((c) => c.id === chat.characterId) : undefined;
+    if (!chat || !char) return;
+    const userName = settings.userName.trim() || 'Traveler';
+    const prev = chat.scheme ?? seedScheme(cfg, chat.rpg as unknown as Record<string, unknown>);
+    const count = Math.max(3, Math.min(40, Math.round(Number(cfg.historyMessages) || 10)));
+    const history = statsTranscript(chat.messages.filter((m) => !m.hidden && !m.pending && m.content.trim()), char.name, userName, count);
+    let next = prev;
+    try {
+      next = await planSeduction(settings, {
+        charName: char.name,
+        charSummary: [char.description, char.personality, char.scenario].filter(Boolean).join(' ').slice(0, 1200),
+        userName,
+        userDescription: (settings.userDescription ?? '').slice(0, 800),
+        goal: cfg.goal?.trim() || '',
+        intensity: cfg.intensity,
+        dark: cfg.dark,
+        history,
+        state: prev,
+        stats: statsBlock('rpg', settings.extensions.rpg, chat.rpg, char.name, userName),
+        prompt: cfg.prompt,
+      });
+    } catch {
+      next = fallbackScheme(prev, cfg);
+    }
+    // the chat may have been deleted or reset while planning — only save if it still exists and has no newer plan
+    const still = useLibrary.getState().chats.find((c) => c.id === chatId);
+    if (!still) return;
+    if (still.scheme && still.scheme.updatedAt > prev.updatedAt && still.scheme.source === 'ai') return;
+    useLibrary.setState((st) => ({
+      chats: patchChat(st.chats, chatId, (c) => ({ ...c, scheme: next })),
+    }));
+    scheduleSave(chatId, true);
+  } catch {
+    /* the campaign is optional — stay silent on failure */
   }
 }
 
@@ -407,6 +469,7 @@ async function finalizeInner(
       history: opts.historyText,
       powers: powersForThoughts(settings.extensions.powers),
       stats: statsBlock('rpg', settings.extensions.rpg, chatNow?.rpg, char.name, settings.userName.trim() || 'Traveler'),
+      ...(chatNow ? { scheme: effectiveScheme(chatNow, char.name, settings.userName.trim() || 'Traveler')?.block } : {}),
       userName: settings.userName.trim() || 'Traveler',
       cfg,
     };
@@ -739,15 +802,19 @@ export const useLibrary = create<LibraryStore>()((set, get) => {
           .join('\n\n');
         if (extra.summary?.text) historyText = `[Recap of earlier story]\n${extra.summary.text}\n\n${historyText}`;
         if (historyText.length > 16000) historyText = `…\n${historyText.slice(-16000)}`;
-        // thoughts wait for the inner rewrite so they react to the final text
+        // thoughts wait for the inner rewrite so they react to the final text; the campaign planner plans the next move
         void finalizeInner(chatId, targetId, chat.characterId, {
           prior: innerPrior,
           reply: finalContent,
           historyText,
-        }).then(() => writeThoughtsFor(chatId, targetId));
+        }).then(async () => {
+          await writeThoughtsFor(chatId, targetId);
+          void runSeductionPlanner(chatId);
+        });
       } else {
         // Thoughts extension: silently write private thoughts for the finished reply
         void writeThoughtsFor(chatId, targetId);
+        void runSeductionPlanner(chatId);
       }
     } catch (err) {
       const aborted = isAbortError(err);

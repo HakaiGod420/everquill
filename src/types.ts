@@ -210,6 +210,8 @@ export interface Chat {
   /** Per-chat values of the Tracker extension (field id → value), see settings.extensions.tracker.fields. */
   tracker?: Record<string, TrackValue>;
   trackerUpdatedAt?: number;
+  /** Live campaign state of the Seduction extension for this chat. */
+  scheme?: SeductionState;
 }
 
 /** Summarize extension — condenses older messages into a recap that replaces them in the prompt. */
@@ -278,6 +280,7 @@ export interface ExtensionsConfig {
   innerSelf: InnerSelfConfig;
   thoughts: ThoughtsConfig;
   powers: PowersConfig;
+  seduction: SeductionConfig;
 }
 
 /** Thoughts extension config: a short private thought bubble under every reply. */
@@ -310,6 +313,55 @@ export interface PowersConfig {
   rules: PowerRule[];
   /** Instruction for the AI helper that expands a short idea into a full rule. */
   expandPrompt: string;
+}
+
+/** Seduction extension — {{char}} runs a long, clever campaign to win {{user}}. */
+export type SeductionStage = 'attraction' | 'courtship' | 'intimacy' | 'devotion' | 'obsession' | 'family';
+export type SeductionRisk = 'low' | 'medium' | 'high';
+export type SeductionIntensity = 'slow' | 'steady' | 'relentless';
+
+/** One move in {{char}}'s campaign — chosen or invented by the planner. */
+export interface SeductionTactic {
+  name: string;
+  /** One-sentence description of the angle. */
+  approach: string;
+  /** Concrete actions/beats {{char}} will perform over the coming replies. */
+  moves: string[];
+  risk: SeductionRisk;
+  dark: boolean;
+}
+
+/** The live campaign state of one chat — written by the planner, read by the prompt. */
+export interface SeductionState {
+  stage: SeductionStage;
+  /** 0..100 how far {{char}} has won {{user}} over. */
+  progress: number;
+  /** 0..100 how much {{user}} is resisting / guarded right now. */
+  resistance: number;
+  tactic: SeductionTactic | null;
+  /** Exactly what {{char}} will do or say in the next reply. */
+  nextMove: string;
+  /** Secret line of what {{char}} really wants right now. */
+  secretThought?: string;
+  /** Recently used tactic names (newest last) — the planner must not repeat them. */
+  usedTactics: string[];
+  updatedAt: number;
+  source: 'seed' | 'ai' | 'code';
+}
+
+/** Seduction extension config. */
+export interface SeductionConfig {
+  enabled: boolean;
+  /** How fast the campaign may move per reply. */
+  intensity: SeductionIntensity;
+  /** What {{char}} is out to win ({{user}} / {{char}} macros work). */
+  goal: string;
+  /** Allow dark tactics — manipulation, staging, isolation, possessiveness, even fictional abduction. */
+  dark: boolean;
+  /** How many recent messages the planner reads (default 10). */
+  historyMessages: number;
+  /** Planner instruction (editable). */
+  prompt: string;
 }
 
 export interface RuleBlock {
@@ -415,6 +467,8 @@ export interface TaskRoutes {
   thoughts?: TaskRoute;
   /** AI helper that expands a power idea into a full rule (Powers extension). */
   powers?: TaskRoute;
+  /** Seduction campaign planner (Seduction extension). */
+  seduction?: TaskRoute;
 }
 
 /**

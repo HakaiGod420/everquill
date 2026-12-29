@@ -5,6 +5,7 @@ import { DEFAULT_RPG, DEFAULT_TRACKER } from './stats';
 import { DEFAULT_INNER_SELF_CONFIG } from './innerself';
 import { DEFAULT_THOUGHTS } from './thoughts';
 import { DEFAULT_POWERS } from './powers';
+import { DEFAULT_SEDUCTION } from './seduction';
 
 export const OPENROUTER_URL = 'https://openrouter.ai/api/v1';
 
@@ -409,6 +410,7 @@ export const DEFAULT_SETTINGS: Settings = {
     inner: { connectionId: null, model: '' },
     thoughts: { connectionId: null, model: '' },
     powers: { connectionId: null, model: '' },
+    seduction: { connectionId: null, model: '' },
   },
   stream: true,
   contextTokens: 16384,
@@ -433,6 +435,7 @@ export const DEFAULT_SETTINGS: Settings = {
     innerSelf: { ...DEFAULT_INNER_SELF_CONFIG },
     thoughts: { ...DEFAULT_THOUGHTS },
     powers: { ...DEFAULT_POWERS, rules: [] },
+    seduction: { ...DEFAULT_SEDUCTION },
   },
   enterToSend: true,
   autoScroll: true,

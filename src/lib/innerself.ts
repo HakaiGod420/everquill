@@ -242,6 +242,8 @@ export interface InnerGenInput {
   powers?: string;
   /** RPG stats block — canonical feelings that must shape the inner selves and {{char}}'s reactions. */
   stats?: string;
+  /** Seduction campaign block — {{char}}'s hidden agenda the inner selves may push or mock. */
+  scheme?: string;
   /** Correction appended on a silent retry after the previous attempt had no visible inner-self activity. */
   retryNote?: string;
   userName: string;
@@ -340,6 +342,9 @@ export function buildInnerMessages(input: InnerGenInput): PromptMessage[] {
       : []),
     ...(input.stats?.trim()
       ? ['RPG stats — CANONICAL emotional state; they must shape what the inner selves feel, want and push for, and how {{char}} reacts:', input.stats.trim(), '']
+      : []),
+    ...(input.scheme?.trim()
+      ? ['SECRET CAMPAIGN — {{char}} is quietly running this seduction plan; the inner selves know it and may urge, tease, sabotage or celebrate it, but never spell it out to the outside world:', input.scheme.trim(), '']
       : []),
     'Recent scene (before the reply):',
     history.trim() || '(start of the scene)',

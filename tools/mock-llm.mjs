@@ -75,6 +75,22 @@ function buildReply(body) {
   const impersonate = messages.some((m) => m.role === 'system' && /Write .*next message only/.test(m.content));
 
   // Extension passes used by the mock for offline end-to-end tests
+  if (/^\[Seduction planner\]/m.test(system) || /Seduction planner\]/m.test(system)) {
+    return JSON.stringify({
+      stage: 'courtship',
+      progress: 34,
+      resistance: 52,
+      tactic: {
+        name: 'Candlelit storm shelter',
+        approach: 'Arrange a sudden downpour so there is only one dry doorway for two.',
+        moves: ['mention the storm rolling in', 'offer your coat before they ask', 'stand close under the narrow awning'],
+        risk: 'low',
+        dark: false,
+      },
+      nextMove: 'When the rain hits, pull them under the narrow awning and hold the coat open without a word.',
+      secretThought: 'I want them to owe me one small rescue tonight.',
+    });
+  }
   if (/inner-self pass/i.test(system)) return buildInnerReply(body);
   if (/^\[Private thoughts\]/m.test(system)) {
     return '**Stop it.** He is *too close* and my hands will not stop shaking — I should step back before he notices.';

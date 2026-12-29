@@ -8,6 +8,7 @@ import { DEFAULT_RPG, DEFAULT_TRACKER, isLegacyStatsPrompt, normalizeClock } fro
 import { DEFAULT_INNER_PROMPT, DEFAULT_INNER_SELF_CONFIG, isLegacyInnerPrompt } from '../lib/innerself';
 import { DEFAULT_THOUGHTS } from '../lib/thoughts';
 import { DEFAULT_POWERS, newPowerRule } from '../lib/powers';
+import { DEFAULT_SEDUCTION } from '../lib/seduction';
 
 export const SETTINGS_KEY = 'everquill.settings.v1';
 
@@ -109,6 +110,7 @@ export function migrateConnections(
       inner: routeOf(p.taskRoutes?.inner),
       thoughts: routeOf(p.taskRoutes?.thoughts),
       powers: routeOf(p.taskRoutes?.powers),
+      seduction: routeOf(p.taskRoutes?.seduction),
     },
   };
 }
@@ -224,6 +226,22 @@ export function mergePersistedSettings(current: Settings, p: Partial<Settings> &
           return Number.isFinite(v) ? Math.max(1, Math.min(20, Math.round(v))) : DEFAULT_THOUGHTS.historyMessages;
         })(),
       },
+      seduction: {
+        ...DEFAULT_SEDUCTION,
+        ...current.extensions.seduction,
+        ...(p.extensions?.seduction ?? {}),
+        dark: p.extensions?.seduction?.dark ?? current.extensions.seduction?.dark ?? DEFAULT_SEDUCTION.dark,
+        intensity: (() => {
+          const v = p.extensions?.seduction?.intensity ?? current.extensions.seduction?.intensity ?? DEFAULT_SEDUCTION.intensity;
+          return v === 'slow' || v === 'relentless' || v === 'steady' ? v : DEFAULT_SEDUCTION.intensity;
+        })(),
+        historyMessages: (() => {
+          const v = Number(p.extensions?.seduction?.historyMessages ?? current.extensions.seduction?.historyMessages ?? DEFAULT_SEDUCTION.historyMessages);
+          return Number.isFinite(v) ? Math.max(3, Math.min(40, Math.round(v))) : DEFAULT_SEDUCTION.historyMessages;
+        })(),
+        goal: String(p.extensions?.seduction?.goal ?? current.extensions.seduction?.goal ?? DEFAULT_SEDUCTION.goal).slice(0, 600),
+        prompt: String(p.extensions?.seduction?.prompt ?? current.extensions.seduction?.prompt ?? DEFAULT_SEDUCTION.prompt),
+      },
       powers: {
         ...DEFAULT_POWERS,
         ...current.extensions.powers,
@@ -321,6 +339,7 @@ export const useSettings = create<SettingsStore>()(
           inner: clearIfDeleted(s.taskRoutes.inner ?? empty),
           thoughts: clearIfDeleted(s.taskRoutes.thoughts ?? empty),
           powers: clearIfDeleted(s.taskRoutes.powers ?? empty),
+          seduction: clearIfDeleted(s.taskRoutes.seduction ?? empty),
         };
         set({ connections, activeConnectionId, taskRoutes });
       },

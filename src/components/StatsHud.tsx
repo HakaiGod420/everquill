@@ -1,5 +1,5 @@
 import { useEffect, useState, type CSSProperties } from 'react';
-import { ChevronDown, Pencil, RefreshCw, RotateCcw } from 'lucide-react';
+import { ChevronDown, Flame, Pencil, RefreshCw, RotateCcw } from 'lucide-react';
 import type { Chat, StatsExtConfig, TrackField, TrackValue } from '../types';
 import {
   fieldBounds,
@@ -14,6 +14,7 @@ import { useLibrary } from '../store/library';
 import { useSettings } from '../store/settings';
 import { Button, Modal, NumInput, Toggle, inputCls } from './ui';
 import { StatIcon } from './StatIcon';
+import { SEDUCTION_STAGE_LABEL } from '../lib/seduction';
 
 /* ================================================================== */
 /* Stats HUD — live RPG stats + Chat tracker for the open chat          */
@@ -447,6 +448,49 @@ function StatPanel({ kind, chat, cfg }: { kind: StatsKind; chat: Chat; cfg: Stat
   );
 }
 
+
+/** Compact live view of the Seduction extension's campaign for the open chat. */
+function SchemeHud() {
+  const chat = useLibrary((s) => s.chats.find((c) => c.id === s.activeChatId));
+  const cfg = useSettings((s) => s.extensions.seduction);
+  if (!chat || !cfg?.enabled) return null;
+  const scheme = chat.scheme;
+  if (!scheme) return null;
+  return (
+    <section
+      data-testid="scheme-hud"
+      className="rounded-2xl border border-rose-300/15 bg-rose-400/[0.04] px-3 py-2.5 backdrop-blur-xl sm:px-4"
+    >
+      <div className="flex items-center gap-2">
+        <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-rose-400/15 text-rose-200">
+          <Flame size={15} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="truncate text-[12.5px] leading-tight font-semibold text-zinc-100">
+              Seduction · {SEDUCTION_STAGE_LABEL[scheme.stage] ?? scheme.stage}
+            </span>
+            <span className="shrink-0 font-mono text-[10.5px] text-zinc-400">{scheme.progress}/100</span>
+          </div>
+          <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-white/[0.08]">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-rose-400/70 to-rose-300 transition-[width] duration-500"
+              style={{ width: `${Math.max(0, Math.min(100, scheme.progress))}%` }}
+            />
+          </div>
+        </div>
+      </div>
+      <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-400">
+        {scheme.tactic?.name && (
+          <span className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-zinc-200">{scheme.tactic.name}</span>
+        )}
+        <span>resistance {scheme.resistance}</span>
+        {cfg.dark && <span>· dark</span>}
+      </div>
+    </section>
+  );
+}
+
 /** Rendered at the top of the chat thread; hidden when both extensions are off. */
 export function StatsHud() {
   const chat = useLibrary((s) => s.chats.find((c) => c.id === s.activeChatId));
@@ -456,9 +500,11 @@ export function StatsHud() {
   if (!chat) return null;
   const showRpg = !!rpg?.enabled && rpg.fields.length > 0;
   const showTracker = !!tracker?.enabled && tracker.fields.length > 0;
-  if (!showRpg && !showTracker) return null;
+  const showScheme = !!settings.extensions.seduction?.enabled;
+  if (!showRpg && !showTracker && !showScheme) return null;
   return (
     <div className="space-y-2" data-testid="stats-hud">
+      {showScheme && <SchemeHud />}
       {showTracker && <StatPanel kind="tracker" chat={chat} cfg={tracker!} />}
       {showRpg && <StatPanel kind="rpg" chat={chat} cfg={rpg!} />}
     </div>

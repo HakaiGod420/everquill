@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { BookOpen, Brain, ChevronDown, Ghost, Heart, Loader2, MapPin, Plus, Puzzle, RotateCcw, Settings2, Sparkles, Trash2, Wand2, Zap } from 'lucide-react';
-import type { FormatFixConfig, InnerSelfConfig, PowerKind, PowerRule, PowersConfig, StatsExtConfig, SummarizeConfig, TaskRoute, ThoughtsConfig, TrackField, TrackKind } from '../types';
+import { BookOpen, Brain, ChevronDown, Flame, Ghost, Heart, Loader2, MapPin, Plus, Puzzle, RotateCcw, Settings2, Sparkles, Trash2, Wand2, Zap } from 'lucide-react';
+import type { FormatFixConfig, InnerSelfConfig, PowerKind, PowerRule, PowersConfig, SeductionConfig, SeductionIntensity, StatsExtConfig, SummarizeConfig, TaskRoute, ThoughtsConfig, TrackField, TrackKind } from '../types';
 import { DEFAULT_SUMMARIZE_PROMPT, SUMMARIZE_LIMITS, activeRecaps, recapEligible } from '../lib/summarize';
 import { DEFAULT_INNER_PROMPT, DEFAULT_INNER_SELF_CONFIG } from '../lib/innerself';
 import { DEFAULT_THOUGHTS, DEFAULT_THOUGHTS_PROMPT } from '../lib/thoughts';
 import { DEFAULT_POWERS, DEFAULT_POWER_EXPAND_PROMPT, POWER_KINDS, POWER_KIND_HINT, POWER_KIND_LABEL, expandPower, newPowerRule } from '../lib/powers';
+import { DEFAULT_SEDUCTION, DEFAULT_SEDUCTION_PROMPT, SEDUCTION_INTENSITY_LABEL } from '../lib/seduction';
 import { activeConnection, resolveTarget } from '../lib/llm';
 import {
   DEFAULT_RPG,
@@ -1314,6 +1315,167 @@ function PowersCard() {
   );
 }
 
+
+function SeductionCard() {
+  const s = useSettings();
+  const cfg = s.extensions.seduction ?? DEFAULT_SEDUCTION;
+  const upd = (patch: Partial<SeductionConfig>) => s.updateExtension('seduction', patch);
+  const [open, setOpen] = useState(false);
+  const route: TaskRoute = s.taskRoutes?.seduction ?? { connectionId: null, model: '' };
+  const target = resolveTarget(s, route);
+  const summaryLine = `${target.connectionName} · ${target.model || 'no model'} · ${SEDUCTION_INTENSITY_LABEL[cfg.intensity] ?? cfg.intensity} · dark ${cfg.dark ? 'on' : 'off'} · ${cfg.historyMessages}m`;
+
+  return (
+    <section
+      className={cx(
+        'rounded-3xl border p-4 transition-colors sm:p-5',
+        cfg.enabled
+          ? 'border-[color-mix(in_srgb,var(--accent)_38%,transparent)] bg-[color-mix(in_srgb,var(--accent)_7%,rgba(255,255,255,0.02))]'
+          : 'border-white/[0.07] bg-white/[0.03]',
+      )}
+    >
+      <div className="flex items-center gap-3">
+        <span
+          className={cx(
+            'grid h-11 w-11 shrink-0 place-items-center rounded-2xl transition-colors',
+            cfg.enabled ? 'gradient-accent glow-accent text-white' : 'bg-white/[0.06] text-zinc-300',
+          )}
+        >
+          <Flame size={19} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <h4 className="truncate text-[15px] leading-tight font-semibold text-zinc-50">Seduction</h4>
+            <Pill>Campaign &amp; schemes</Pill>
+          </div>
+          <div className="mt-0.5 text-[11.5px] text-zinc-500">
+            {cfg.enabled ? `On · ${SEDUCTION_INTENSITY_LABEL[cfg.intensity] ?? cfg.intensity} campaign${cfg.dark ? ' · dark tactics' : ''}` : 'Off · no campaign'}
+          </div>
+        </div>
+        <Switch checked={cfg.enabled} onChange={(v) => upd({ enabled: v })} label="Enable seduction extension" />
+      </div>
+
+      <p className="mt-3 text-[12px] leading-relaxed text-zinc-400">
+        Gives {'{{char}}'} a secret, adaptive campaign to win {'{{user}}'} over — attraction, courtship, intimacy, devotion,
+        obsession, family — one earned step per reply. Code tracks progress, stage, resistance and a no-repeat tactic list;
+        a planner model on its own connection invents each next tactic and move, adapting to {'{{user}}'}'s answers and
+        {'{{char}}'}'s stats, and injects the current move into the prompt (and the inner selves / thoughts).
+      </p>
+
+      {cfg.enabled && (
+        <>
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-label="Seduction settings"
+            onClick={() => setOpen((v) => !v)}
+            className="tap-highlight mt-4 flex w-full items-center gap-2 rounded-2xl border border-white/[0.06] bg-black/20 px-3.5 py-2.5 text-left text-[12.5px] font-medium text-zinc-200 transition hover:bg-white/[0.04]"
+          >
+            <Settings2 size={14} className="shrink-0 text-zinc-400" />
+            <span>Settings</span>
+            <span className="ml-auto shrink-0 text-[11px] font-normal text-zinc-500">{open ? 'Hide' : 'Show'}</span>
+            <ChevronDown size={15} className={cx('shrink-0 text-zinc-500 transition', open && 'rotate-180')} />
+          </button>
+          {!open && <p className="mt-1.5 truncate px-1 text-[11px] text-zinc-500">{summaryLine}</p>}
+
+          {open && (
+            <div className="anim-rise mt-3 space-y-3">
+              <RoutePicker task="seduction" title="Seduction planner" />
+
+              <div className={ROW}>
+                <div className="min-w-0">
+                  <div className="text-[13.5px] text-zinc-200">Pace</div>
+                  <div className="mt-0.5 text-[11.5px] leading-snug text-zinc-500">
+                    How far progress and resistance may move per reply — Slow burn 4, Steady 7, Relentless 12 points.
+                  </div>
+                </div>
+                <Segmented
+                  value={cfg.intensity}
+                  onChange={(v) => upd({ intensity: v as SeductionIntensity })}
+                  options={[
+                    { value: 'slow', label: 'Slow burn' },
+                    { value: 'steady', label: 'Steady' },
+                    { value: 'relentless', label: 'Relentless' },
+                  ]}
+                />
+              </div>
+
+              <div className="space-y-2 rounded-2xl border border-white/[0.06] bg-black/25 px-3 py-3">
+                <div>
+                  <div className="text-[13px] font-medium text-zinc-200">Campaign goal</div>
+                  <p className="mt-0.5 text-[11px] leading-relaxed text-zinc-500">
+                    What {'{{char}}'} is out to win ({'{{user}}'} / {'{{char}}'} macros work) — love, marriage, a family,
+                    every kink they want. Default: make you fall in love, become your devoted partner and start a family.
+                  </p>
+                </div>
+                <textarea
+                  aria-label="Seduction goal"
+                  className={`${textareaCls} text-[12.5px] leading-relaxed`}
+                  rows={2}
+                  value={cfg.goal}
+                  onChange={(e) => upd({ goal: e.target.value })}
+                />
+              </div>
+
+              <div className={ROW}>
+                <div className="min-w-0">
+                  <div className="text-[13.5px] text-zinc-200">Allow dark tactics</div>
+                  <div className="mt-0.5 text-[11.5px] leading-snug text-zinc-500">
+                    Off: charm, gifts, teasing, romance and consensual seduction only. On: the planner may also use
+                    manipulation, engineered coincidences, staged danger/rescues, debts, isolation, possessiveness,
+                    surveillance, even a fictional locked-room abduction or family-trapping.
+                  </div>
+                </div>
+                <Switch checked={cfg.dark} onChange={(v) => upd({ dark: v })} label="Allow dark seduction tactics" />
+              </div>
+
+              <div className={ROW}>
+                <div className="min-w-0">
+                  <div className="text-[13.5px] text-zinc-200">Recent messages read</div>
+                  <div className="mt-0.5 text-[11.5px] leading-snug text-zinc-500">
+                    How much of the latest scene the planner sees before planning the next move.
+                  </div>
+                </div>
+                <NumInput
+                  ariaLabel="Seduction history messages"
+                  className="w-24"
+                  min={3}
+                  max={40}
+                  step={1}
+                  value={Math.max(3, Math.min(40, Math.round(Number(cfg.historyMessages) || 10)))}
+                  onCommit={(v) => upd({ historyMessages: Math.max(3, Math.min(40, Math.round(v))) })}
+                />
+              </div>
+
+              <div className="space-y-2 rounded-2xl border border-white/[0.06] bg-black/25 px-3 py-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[13px] font-medium text-zinc-200">Planner prompt</span>
+                  {cfg.prompt !== DEFAULT_SEDUCTION_PROMPT && (
+                    <button
+                      type="button"
+                      onClick={() => upd({ prompt: DEFAULT_SEDUCTION_PROMPT })}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-lg px-1.5 py-1 text-[11px] text-zinc-400 hover:text-white"
+                    >
+                      <RotateCcw size={12} /> Reset prompt
+                    </button>
+                  )}
+                </div>
+                <textarea
+                  aria-label="Seduction planner prompt"
+                  className={`${textareaCls} font-mono text-[12px] leading-relaxed`}
+                  rows={8}
+                  value={cfg.prompt}
+                  onChange={(e) => upd({ prompt: e.target.value })}
+                />
+              </div>
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
 function StatsCard({ kind }: { kind: StatsKind }) {
   const s = useSettings();
   const cfg = s.extensions[kind] ?? (kind === 'rpg' ? DEFAULT_RPG : DEFAULT_TRACKER);
@@ -1534,6 +1696,8 @@ export function ExtensionsTab() {
       <ThoughtsCard />
 
       <PowersCard />
+
+      <SeductionCard />
 
       <StatsCard kind="rpg" />
 
