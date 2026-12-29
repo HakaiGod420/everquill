@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { migrateConnections } from '../src/store/settings';
+import { migrateConnections, useSettings } from '../src/store/settings';
 
 describe('connections migration', () => {
   it('turns the old OpenRouter-only settings into a single connection', () => {
@@ -46,5 +46,21 @@ describe('connections migration', () => {
       taskRoutes: { summarize: { connectionId: 'deleted', model: '' } },
     });
     expect(orphan.taskRoutes.summarize.connectionId).toBeNull();
+  });
+});
+
+describe('preset selection vs generation values', () => {
+  it('switching presets keeps the user’s Max reply tokens and other Generation values', () => {
+    const store = useSettings.getState();
+    const keep = { ...store.generation };
+    const keepPreset = store.presetId;
+    const other = store.presets.find((p) => p.id !== store.presetId) ?? store.presets[0];
+    store.updateGeneration({ maxTokens: 5000 });
+    useSettings.getState().selectPreset(other.id);
+    const now = useSettings.getState();
+    expect(now.presetId).toBe(other.id);
+    expect(now.generation.maxTokens).toBe(5000);
+    store.updateGeneration(keep);
+    useSettings.getState().selectPreset(keepPreset);
   });
 });

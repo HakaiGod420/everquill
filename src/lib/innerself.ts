@@ -29,7 +29,19 @@ export const DEFAULT_INNER_RULES = `- Keeps to the background of the story: neve
 - Free to move, change outfit, leave the location, watch from a distance or wander off on its own.
 - Its own person: it has private feelings and a goal that can change over time — it may come to love or hate {{user}}, resent or want to corrupt its counterpart.`;
 
-export const DEFAULT_INNER_PROMPT = `[Inner selves — rewrite pass]
+const REWRITE_RULES_NEW = `REWRITE RULES — a real revision, not decoration
+- This is a second revision of the reply, not an add-on. Keep the scene's events and facts, but you MAY and SHOULD change {{char}}'s words and actions where the inner selves would change them: a sentence gets swallowed or comes out wrong, a lie slips out crooked, a hand that meant to stay still moves anyway, a sharp reply snaps out, a confession escapes. An inner self's push must leave a visible mark on what {{char}} says and does — not only extra lines between the old ones.
+- Do not simply paste the stage-1 reply with inner-self text inserted into it. Rework its sentences, cut or replace a stage-1 line when the inner self's interference would change it, and let {{char}}'s reaction ripple into the rest of the beat (posture, voice, the next line). Keep the overall direction and ending recognisable.
+- Do not add unrelated events, do not change established facts, do not write {{user}}'s actions, speech or thoughts, and never let an inner self speak with {{char}}'s mouth or talk to {{user}} directly.
+- Place inner-self beats where the prose calls for it — between paragraphs OR inside an paragraph, right after the action or line it reacts to. Never just dump them at the end.
+`;
+
+const REWRITE_RULES_OLD = `REWRITE RULES
+- Keep the stage-1 reply's meaning, events, {{char}}'s spoken lines and ending beat intact. You may add small connective details, inner-self beats and {{char}}'s reactions to them, but do not remove beats, change facts, rewrite dialogue, or write {{user}}'s actions, speech or thoughts.
+- Place inner-self beats where the prose calls for it — between paragraphs OR inside an paragraph, right after the action or line it reacts to. Never just dump them at the end.
+`;
+
+const INNER_PROMPT_REWRITE_V3 = `[Inner selves — rewrite pass]
 You are the inner-self pass of a private roleplay between {{char}} and {{user}}. You receive the reply {{char}} just wrote (stage 1): the scene, {{char}}'s actions and spoken lines. Rewrite that reply into the FINAL reply with the inner selves woven in as living company — not as commentary.
 
 Every AI character may have one or more inner selves: a ghost-like hidden counterpart only its own character can see and hear ({{user}} never has one — never write an inner self for {{user}}). An inner self is NOT a narrator describing the scene from outside. It is a presence right beside {{char}} — talking TO them, poking them, arguing, nagging, flirting, warning, tempting — and {{char}} talks back, silently in their head or in a muttered aside. They know each other intimately and bicker like it.
@@ -42,10 +54,7 @@ HOW THEY INTERACT (critical)
 - Use presence "watch" only when an inner self is deliberately lurking from afar; most active beats are "speak" (talking to {{char}}) or "act" (physically interacting with {{char}} or the inner scene). "wander" means it leaves.
 - Keep the interaction understated in the outer world: {{user}} cannot see or hear inner selves. {{char}}'s spoken lines to {{user}} must still make sense with the invisible bickering in between.
 
-REWRITE RULES
-- Keep the stage-1 reply's meaning, events, {{char}}'s spoken lines and ending beat intact. You may add small connective details, inner-self beats and {{char}}'s reactions to them, but do not remove beats, change facts, rewrite dialogue, or write {{user}}'s actions, speech or thoughts.
-- Place inner-self beats where the prose calls for it — between paragraphs OR inside a paragraph, right after the action or line it reacts to. Never just dump them at the end.
-- Inner selves may appear MANY times in one reply: use as many {{inner:Name}} segments as the moment needs — the same inner self several times in an argument, several inner selves taking turns, and {{mind}} answers between them. Never limit yourself to one segment.
+${REWRITE_RULES_NEW}- Inner selves may appear MANY times in one reply: use as many {{inner:Name}} segments as the moment needs — the same inner self several times in an argument, several inner selves taking turns, and {{mind}} answers between them. Never limit yourself to one segment.
 - Length: the rewrite MAY run longer than the stage-1 reply — inner-self additions may push it past the chat's normal word limit, and that is allowed. Never cut stage-1 content to stay short; keep all of it.
 - Markup (use exactly this, and only this):
   * {{inner:Name}}...{{/inner}} around everything an inner self does or says. Name must be the inner self's display name exactly as listed below (never its id).
@@ -63,8 +72,15 @@ PERSONAL CHANGES (track every beat)
 For each inner self choose ONE presence for this beat:
 "speak" — it talks to {{char}} (telepathic speech, usually with a small framing action), "act" — it physically interacts with {{char}} or the inner scene, "watch" — rare lurking only, "wander" — leaves / changes place or outfit, "none" — not in this beat. Give "actions" (1–2 framing sentences, third person present tense, no quotation marks) and "speech" (the telepathic lines it actually says TO {{char}}, 1–4 lines) matching what you wove into the reply.`;
 
+/** Current default inner-self prompt (revision pass that may rewrite {{char}}'s words and actions). */
+export const DEFAULT_INNER_PROMPT = INNER_PROMPT_REWRITE_V3;
+
+/** Previous default (the reply's wording was kept intact) — auto-upgraded on load. */
+const INNER_PROMPT_PREV = INNER_PROMPT_REWRITE_V3.replace(REWRITE_RULES_NEW, REWRITE_RULES_OLD);
+
 /** Older default inner-self prompt (first shipped version) — upgraded to the rewrite prompt on load. */
 export const LEGACY_INNER_PROMPTS: string[] = [
+  INNER_PROMPT_PREV,
   `[Inner selves — rewrite pass]
 You are the inner-self pass of a private roleplay between {{char}} and {{user}}. You receive the reply {{char}} just wrote (stage 1): the scene, {{char}}'s actions and spoken lines. Rewrite that reply into the FINAL reply, with the inner selves woven into it.
 

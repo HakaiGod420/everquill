@@ -69,8 +69,11 @@ describe('inner selves — definitions & defaults', () => {
 
   it('the prompt is a rewrite pass: same reply, inner selves woven in inline with colour markup', () => {
     expect(DEFAULT_INNER_PROMPT).toMatch(/Rewrite that reply into the FINAL reply/i);
-    expect(DEFAULT_INNER_PROMPT).toMatch(/keep the stage-1 reply's meaning/i);
-    expect(DEFAULT_INNER_PROMPT).toMatch(/between paragraphs OR inside a paragraph/i);
+    expect(DEFAULT_INNER_PROMPT).toMatch(/real revision, not decoration/i);
+    expect(DEFAULT_INNER_PROMPT).toMatch(/MAY and SHOULD change \{\{char\}\}'s words and actions/i);
+    expect(DEFAULT_INNER_PROMPT).toMatch(/not an add-on/i);
+    expect(DEFAULT_INNER_PROMPT).toMatch(/not only extra lines/i);
+    expect(DEFAULT_INNER_PROMPT).toMatch(/between paragraphs OR inside an paragraph/i);
     expect(DEFAULT_INNER_PROMPT).toContain('{{inner:Name}}');
     expect(DEFAULT_INNER_PROMPT).toContain('{{mind}}');
     expect(DEFAULT_INNER_PROMPT).toMatch(/see and hear/i); // the character can perceive the inner self
@@ -636,5 +639,16 @@ describe('inner selves — independent love & feelings start aligned', () => {
     expect(sys.content).toMatch(/loves or wants \{\{user\}\} in its own voice/);
     expect(sys.content).toContain('drifts with what actually happens');
     expect(sys.content).toMatch(/in "feelings" every beat/);
+  });
+});
+
+describe('inner selves — prompt upgrade', () => {
+  it('keeps the previous default in the legacy list so saved prompts upgrade to the revision rules', () => {
+    expect(LEGACY_INNER_PROMPTS.length).toBeGreaterThanOrEqual(3);
+    expect(isLegacyInnerPrompt(LEGACY_INNER_PROMPTS[0])).toBe(true);
+    expect(isLegacyInnerPrompt(DEFAULT_INNER_PROMPT)).toBe(false);
+    // the previous default used the old "keep wording" rule
+    expect(LEGACY_INNER_PROMPTS[0]).toContain("Keep the stage-1 reply's meaning, events, {{char}}'s spoken lines and ending beat intact");
+    expect(LEGACY_INNER_PROMPTS[0]).not.toContain('real revision, not decoration');
   });
 });

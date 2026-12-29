@@ -333,7 +333,9 @@ export const useSettings = create<SettingsStore>()(
       selectPreset: (id) => {
         const preset = get().presets.find((p) => p.id === id);
         if (!preset) return;
-        set({ presetId: id, generation: { ...preset.sampling } });
+        // Switching presets keeps the user's own Generation values (Max reply tokens etc.) — preset
+        // sampling defaults are only applied when "Load preset values" is pressed explicitly.
+        set({ presetId: id });
       },
 
       updatePreset: (id, recipe) =>

@@ -720,7 +720,8 @@ export function PromptTab() {
         onToggle={() => toggleSection('sampling')}
       >
         <p className="text-[11px] leading-relaxed text-zinc-500">
-          Picking a preset loads its saved sampling values. Current:{' '}
+          Each preset stores its own sampling defaults. Picking a preset keeps your current Generation values —
+          use “Load preset values” to apply this preset’s sampling. Current:{' '}
           <span className="text-zinc-300">
             temperature {s.generation.temperature.toFixed(2)} · top-p {s.generation.topP.toFixed(2)} · max{' '}
             {s.generation.maxTokens} tokens · presence {s.generation.presencePenalty.toFixed(2)} · frequency{' '}
