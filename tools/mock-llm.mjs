@@ -101,6 +101,28 @@ function buildSparkReply(body) {
   });
 }
 
+function buildSparkProfileReply(system, userText) {
+  const persona = /^MODE: persona/m.test(system);
+  const hint = /^Idea from me:\s*(.*)$/mi.exec(userText)?.[1]?.trim() ?? '';
+  const flavoured = hint && hint !== '(none — surprise me)' ? ` (${hint.slice(0, 60)})` : '';
+  if (persona) {
+    return JSON.stringify({
+      age: 29,
+      tagline: 'will argue about maps',
+      bio: `Chronic overthinker with a soft spot for long roads and stranger’s stories${flavoured}. I remember what you said three conversations ago — fair warning.`,
+      interests: ['old maps', 'night trains', 'bad coffee', 'rainy windows'],
+      lookingFor: 'someone with a good story',
+    });
+  }
+  return JSON.stringify({
+    age: 31,
+    tagline: 'knight (recovering)',
+    bio: `Sworn to a dead queen, excellent at brooding, better at keeping watch${flavoured}. Ask me about the scar — it's a boring story but I tell it well.`,
+    interests: ['swordplay', 'old books', 'rainy taverns', 'stargazing', 'horses'],
+    lookingFor: 'someone who can keep up',
+  });
+}
+
 function buildReply(body) {
   const messages = Array.isArray(body.messages) ? body.messages : [];
   const system = messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
@@ -113,6 +135,7 @@ function buildReply(body) {
   const impersonate = messages.some((m) => m.role === 'system' && /Write .*next message only/.test(m.content));
 
   // Extension passes used by the mock for offline end-to-end tests
+  if (/^\[Spark profile writer/m.test(system)) return buildSparkProfileReply(system, userText);
   if (/^\[Spark dating app/m.test(system)) return buildSparkReply(body);
   if (/^\[Seduction planner\]/m.test(system) || /Seduction planner\]/m.test(system)) {
     return JSON.stringify({

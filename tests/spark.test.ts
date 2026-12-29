@@ -5,6 +5,7 @@ import {
   DEFAULT_SPARK,
   SPARK_SKINS,
   buildSparkMessages,
+  buildSparkProfileMessages,
   bubbleToMessage,
   clampSparkConfig,
   cleanSms,
@@ -18,8 +19,10 @@ import {
   fallbackOpener,
   gapText,
   generateSpark,
+  generateSparkProfile,
   makeSparkChat,
   normalizeDatingProfile,
+  parseSparkProfileDraft,
   parseSparkReply,
   personaFromSettings,
   photoEmoji,
@@ -453,5 +456,100 @@ describe('spark — fallbacks & small helpers', () => {
     expect(wave).toHaveLength(20);
     expect(wave.every((v) => v >= 0.25 && v <= 1.01)).toBe(true);
     expect(voiceWave('hello there', 20)).toEqual(wave);
+  });
+});
+
+
+describe('spark — AI dating-profile writer', () => {
+  const baseInput = {
+    charName: 'Mirelle',
+    description: 'A knight of the pale kingdom who hates oaths.',
+    personality: 'dry and proud',
+    scenario: 'A medieval kingdom in autumn.',
+    tags: ['knight', 'kingdom'],
+    skin: 'mirror' as const,
+    mode: 'card' as const,
+  };
+
+  it('builds a profile-writer request with the card, the app skin and the idea hint', () => {
+    const msgs = buildSparkProfileMessages({ ...baseInput, idea: 'make him funnier' });
+    const sys = msgs[0].content;
+    expect(sys.startsWith('[Spark profile writer — Looking Glass]')).toBe(true);
+    expect(sys).toContain('MODE: card');
+    expect(sys).toContain('Write the dating profile for Mirelle');
+    expect(sys).toContain('A knight of the pale kingdom who hates oaths.');
+    expect(sys).toContain('dry and proud');
+    expect(sys).toContain('Tags: knight, kingdom');
+    expect(sys).toContain('"tagline"');
+    expect(sys).toContain('"lookingFor"');
+    expect(msgs[1].role).toBe('user');
+    expect(msgs[1].content).toContain('Idea from me: make him funnier');
+    expect(msgs[1].content).toContain("Write Mirelle's dating profile now as JSON.");
+    expect(buildSparkProfileMessages(baseInput)[1].content).toContain('(none — surprise me)');
+  });
+
+  it('builds a persona-mode request for the user profile', () => {
+    const msgs = buildSparkProfileMessages({
+      charName: 'Me', description: 'A tired traveller who draws maps.', personality: '', scenario: '', tags: [],
+      skin: 'spark', mode: 'persona', userName: 'Hakai',
+    });
+    expect(msgs[0].content).toContain('MODE: persona');
+    expect(msgs[0].content).toContain('Write the dating profile for a real person using Spark: Hakai');
+    expect(msgs[0].content).toContain('About Hakai: A tired traveller who draws maps.');
+    expect(msgs[1].content).toContain("Write Hakai's dating profile now as JSON.");
+    const empty = buildSparkProfileMessages({ ...baseInput, mode: 'persona', userName: '', description: '' });
+    expect(empty[0].content).toContain('no description given');
+  });
+
+  it('parses and sanitises the model draft', () => {
+    const fenced =
+      '```json\n{"age":"27","headline":"*knight (recovering)*","bio":"Sworn to a dead queen. **Excellent** at brooding; ' +
+      'b'.repeat(400) + '","interests":"swordplay, books, swordplay, , ale, horses, rain, gardens","lookingFor":"someone who keeps up"}\n```';
+    const d = parseSparkProfileDraft(fenced);
+    expect(d.age).toBe(27);
+    expect(d.tagline).toBe('knight (recovering)');
+    expect(d.bio.startsWith('Sworn to a dead queen. Excellent at brooding')).toBe(true);
+    expect(d.bio.length).toBeLessThanOrEqual(300);
+    expect(d.interests).toEqual(['swordplay', 'books', 'ale', 'horses', 'rain', 'gardens']);
+    expect(d.lookingFor).toBe('someone who keeps up');
+    const young = parseSparkProfileDraft('{"age":15,"bio":"hi"}');
+    expect(young.age).toBeNull();
+    expect(young.tagline).toBe('');
+    expect(() => parseSparkProfileDraft('no json here')).toThrow(/usable profile/);
+    expect(() => parseSparkProfileDraft('{"age":30,"tagline":"","interests":[]}')).toThrow(/empty profile/);
+  });
+
+  it('generateSparkProfile posts a non-streaming request and returns the draft', async () => {
+    let seen: { stream: boolean; model: string; system: string; lastUser: string } | null = null;
+    const orig = globalThis.fetch;
+    globalThis.fetch = (async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body));
+      seen = {
+        stream: body.stream,
+        model: body.model,
+        system: body.messages[0].content,
+        lastUser: body.messages[1].content,
+      };
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: '{"age":31,"tagline":"knight (recovering)","bio":"b","interests":["a","b"],"lookingFor":"c"}' }, finish_reason: 'stop' }],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }) as unknown as typeof fetch;
+    try {
+      const settings = {
+        ...DEFAULT_SETTINGS,
+        stream: true,
+        connections: [{ ...DEFAULT_SETTINGS.connections[0], apiKey: 'k', model: 'writer-model' }],
+      };
+      const d = await generateSparkProfile(settings, { ...baseInput, idea: 'mention the dragon' });
+      expect(seen).toMatchObject({ stream: false, model: 'writer-model' });
+      expect(seen!.system.startsWith('[Spark profile writer')).toBe(true);
+      expect(seen!.lastUser).toContain('mention the dragon');
+      expect(d).toEqual({ age: 31, tagline: 'knight (recovering)', bio: 'b', interests: ['a', 'b'], lookingFor: 'c' });
+    } finally {
+      globalThis.fetch = orig;
+    }
   });
 });

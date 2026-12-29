@@ -769,6 +769,131 @@ export async function generateSpark(settings: Settings, input: SparkGenInput, si
 }
 
 /* ------------------------------------------------------------------ */
+/* AI dating-profile writer (fills the Spark profile form)             */
+/* ------------------------------------------------------------------ */
+
+export const SPARK_PROFILE_MARK = '[Spark profile writer';
+
+export const DEFAULT_SPARK_PROFILE_PROMPT = `You write dating-app profiles for "Spark", a multiverse dating app that connects people across worlds and eras.
+
+Write the profile the person would actually put up: human, specific, a little charming, true to who they are. It is shown as a dating-app bio next to their picture.
+
+Rules:
+- headline: max 6 words, playful or intriguing, tied to who they are (job, nature, a quirk). No clichés like "living my best life".
+- bio: 1–3 sentences, max 220 characters, first person (implied), concrete details from their world, a hook that makes someone want to message. No narration ("She is a..."), no lists, no hashtags, no "looking for my partner in crime".
+- interests: 4–6 short items (1–3 words each), concrete and in-world, not generic ("travel", "food").
+- lookingFor: 2–8 words, e.g. "someone who keeps up".
+- age: integer 18–99 only if the card states it or it is obvious; fantasy ages (300-year-old witch) are fine; otherwise estimate plausibly (21–38).
+- At most one emoji in the whole profile. Never mention being a character, an AI or a roleplay card. Never contradict the card.
+- Respond with ONLY valid JSON, no fences, no commentary: {"age":27,"tagline":"…","bio":"…","interests":["…","…"],"lookingFor":"…"}`;
+
+export interface SparkProfilePromptInput {
+  charName: string;
+  description: string;
+  personality: string;
+  scenario: string;
+  tags: string[];
+  skin: SparkSkin;
+  mode: 'card' | 'persona';
+  /** Optional hint from the user (tone, things to mention). */
+  idea?: string;
+  userName?: string;
+}
+
+export function buildSparkProfileMessages(input: SparkProfilePromptInput): PromptMessage[] {
+  const info = SPARK_SKINS[input.skin] ?? SPARK_SKINS.spark;
+  const sys = [`${SPARK_PROFILE_MARK} — ${info.name}] ${DEFAULT_SPARK_PROFILE_PROMPT}`, '', `MODE: ${input.mode}`];
+  if (input.mode === 'card') {
+    sys.push(
+      `App: ${info.name} (${info.tagline}). Write the dating profile for ${input.charName}.`,
+      `Name: ${input.charName}`,
+      `Description: ${clip(input.description, 1400) || '—'}`,
+      `Personality: ${clip(input.personality, 500) || '—'}`,
+      `World / scenario: ${clip(input.scenario, 400) || '—'}`,
+      `Tags: ${(input.tags ?? []).slice(0, 12).join(', ') || '—'}`,
+    );
+  } else {
+    const who = (input.userName || '').trim() || 'the user';
+    sys.push(
+      `Write the dating profile for a real person using ${info.name}: ${who}. They are the one swiping.`,
+      `About ${who}: ${clip(input.description, 1200) || '— no description given; write something warm, curious and a little funny that fits almost anyone.'}`,
+    );
+  }
+  const user = [
+    `Idea from me: ${input.idea?.trim() ? clip(input.idea.trim(), 400) : '(none — surprise me)'}`,
+    input.mode === 'card'
+      ? `Write ${input.charName}'s dating profile now as JSON.`
+      : `Write ${input.userName ? `${input.userName}'s` : 'my'} dating profile now as JSON.`,
+  ].join('\n');
+  return [
+    { role: 'system', content: sys.join('\n') },
+    { role: 'user', content: user },
+  ];
+}
+
+export interface SparkProfileDraft {
+  age: number | null;
+  tagline: string;
+  bio: string;
+  interests: string[];
+  lookingFor: string;
+}
+
+/** Profile text cleanup: markdown markers removed but the words kept (unlike cleanSms, *emphasis* stays). */
+function cleanProfileText(input: string): string {
+  return stripMarkdown(String(input ?? ''))
+    .replace(/\*/g, '')
+    .replace(/[ 	]+/g, ' ')
+    .replace(/\n+/g, ' ')
+    .trim();
+}
+
+/** Sanitises the model's dating-profile JSON into a draft the edit form can fill in. */
+export function parseSparkProfileDraft(raw: string): SparkProfileDraft {
+  const obj = extractJsonObject(String(raw ?? ''));
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+    throw new Error('The model did not send a usable profile. Try again, or fill the fields in by hand.');
+  }
+  const o = obj as Record<string, unknown>;
+  const ageNum = Number(o.age);
+  const age = Number.isFinite(ageNum) && ageNum >= 18 && ageNum <= 5000 ? Math.round(ageNum) : null;
+  const tagline = cleanProfileText(String(o.tagline ?? o.headline ?? o.title ?? '')).slice(0, 60);
+  const bioRaw = cleanProfileText(String(o.bio ?? o.about ?? o.aboutMe ?? ''));
+  const bio = bioRaw.length > 300 ? bioRaw.slice(0, 299).trimEnd() + '…' : bioRaw;
+  const interests = parseInterestList(o.interests ?? o.tags).slice(0, 6);
+  const lookingFor = cleanProfileText(String(o.lookingFor ?? o.looking_for ?? o.seeking ?? '')).slice(0, 120);
+  if (!tagline && !bio && interests.length === 0) {
+    throw new Error('The model sent an empty profile. Try again, or fill the fields in by hand.');
+  }
+  return { age, tagline, bio, interests, lookingFor };
+}
+
+/** One non-streaming request that drafts a dating profile from a card (or from the user's persona). */
+export async function generateSparkProfile(
+  settings: Settings,
+  input: SparkProfilePromptInput,
+  signal?: AbortSignal,
+): Promise<SparkProfileDraft> {
+  const res = await generateReply(
+    {
+      ...settings,
+      stream: false,
+      generation: {
+        ...settings.generation,
+        temperature: 0.9,
+        topP: 0.95,
+        maxTokens: Math.min(1600, 420 + reasoningHeadroom(settings)),
+        presencePenalty: 0.2,
+        frequencyPenalty: 0.2,
+      },
+    },
+    buildSparkProfileMessages(input),
+    { signal },
+  );
+  return parseSparkProfileDraft(res.content);
+}
+
+/* ------------------------------------------------------------------ */
 /* canned fallbacks (used when the model fails so a chat never dead-ends) */
 /* ------------------------------------------------------------------ */
 

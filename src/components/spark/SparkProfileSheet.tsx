@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import { ChevronLeft, MapPin, Pencil } from 'lucide-react';
+import { ChevronLeft, Loader2, MapPin, Pencil, Sparkles } from 'lucide-react';
 import type { SparkSkin } from '../../types';
-import { SPARK_SKIN_IDS, SPARK_SKINS, deriveProfile, distanceLabel } from '../../lib/spark';
+import { SPARK_SKIN_IDS, SPARK_SKINS, deriveProfile, distanceLabel, generateSparkProfile } from '../../lib/spark';
 import { useLibrary } from '../../store/library';
+import { useSettings } from '../../store/settings';
 import { useSpark } from '../../store/spark';
 import { inputCls, textareaCls } from '../ui';
-import { cx } from '../../lib/util';
+import { cx, errorMessage } from '../../lib/util';
 import { SparkPhoto, SKIN_SOFT } from './SparkVisuals';
 
 /* ------------------------------------------------------------------ */
@@ -27,6 +28,9 @@ export function SparkProfileSheet() {
   const [lookingFor, setLookingFor] = useState('');
   const [skin, setSkin] = useState<SparkSkin>('spark');
   const [seeded, setSeeded] = useState<string | null>(null);
+  const [aiIdea, setAiIdea] = useState('');
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiErr, setAiErr] = useState('');
 
   if (!charId || !char) return null;
   const profile = deriveProfile(char);
@@ -45,6 +49,33 @@ export function SparkProfileSheet() {
     setSkin(activeSkin);
   }
   if (!edit && seeded !== null) setSeeded(null);
+
+  const runAi = async () => {
+    if (aiBusy) return;
+    setAiBusy(true);
+    setAiErr('');
+    try {
+      const draft = await generateSparkProfile(useSettings.getState(), {
+        charName: char.name,
+        description: char.description,
+        personality: char.personality,
+        scenario: char.scenario,
+        tags: char.tags,
+        skin,
+        mode: 'card',
+        idea: aiIdea.trim() || undefined,
+      });
+      if (draft.age != null) setAgeText(String(draft.age));
+      if (draft.tagline) setTagline(draft.tagline);
+      if (draft.bio) setBio(draft.bio);
+      if (draft.interests.length > 0) setInterests(draft.interests.join(', '));
+      if (draft.lookingFor) setLookingFor(draft.lookingFor);
+    } catch (err) {
+      setAiErr(errorMessage(err));
+    } finally {
+      setAiBusy(false);
+    }
+  };
 
   const save = async () => {
     const n = Number(ageText.replace(/[^\d]/g, ''));
@@ -83,6 +114,42 @@ export function SparkProfileSheet() {
             </div>
           </header>
           <div className="scroll-thin min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4">
+            {/* AI writer — drafts the whole profile from the card (+ optional hint) */}
+            <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-3">
+              <div className="flex items-center gap-1.5 text-[10.5px] font-semibold tracking-wide text-zinc-300 uppercase">
+                <Sparkles size={13} /> Write profile with AI
+              </div>
+              <p className="mt-1 text-[10.5px] leading-relaxed text-zinc-500">
+                Drafts headline, bio, interests and “looking for” from {char.name}’s card (and your hint). You can edit everything before saving.
+              </p>
+              <textarea
+                value={aiIdea}
+                onChange={(e) => setAiIdea(e.target.value)}
+                rows={2}
+                aria-label="AI profile idea"
+                placeholder="Optional hint — e.g. make her funnier, more mysterious, mention the dragon…"
+                className="mt-2 w-full rounded-xl border border-white/10 bg-black/25 px-3 py-2 text-[12.5px] leading-relaxed text-zinc-100 placeholder:text-zinc-600 outline-none focus:border-white/25"
+                style={{ resize: 'none' }}
+              />
+              <button
+                type="button"
+                aria-label="Write profile with AI"
+                disabled={aiBusy}
+                onClick={() => void runAi()}
+                className="gradient-accent glow-accent tap-highlight mt-2 flex h-9 w-full items-center justify-center gap-1.5 rounded-xl text-xs font-semibold text-white disabled:opacity-60"
+              >
+                {aiBusy ? (
+                  <>
+                    <Loader2 size={14} className="animate-spin" /> Writing…
+                  </>
+                ) : (
+                  <>
+                    <Sparkles size={14} /> Write profile with AI
+                  </>
+                )}
+              </button>
+              {aiErr && <p className="mt-1.5 text-[11px] leading-snug text-rose-300">{aiErr}</p>}
+            </div>
             <div className="grid grid-cols-[92px_1fr] gap-2">
               <label className="block">
                 <span className="mb-1 block text-[10.5px] font-medium tracking-wide text-zinc-500 uppercase">Age</span>

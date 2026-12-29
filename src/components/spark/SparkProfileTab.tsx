@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
-import { Flame, Heart, RotateCcw, Sparkles, Trash2 } from 'lucide-react';
-import { DEFAULT_SPARK, sparkChats } from '../../lib/spark';
+import { Flame, Heart, Loader2, RotateCcw, Sparkles, Trash2 } from 'lucide-react';
+import { DEFAULT_SPARK, generateSparkProfile, sparkChats } from '../../lib/spark';
+import { errorMessage } from '../../lib/util';
 import { useLibrary } from '../../store/library';
 import { useSettings } from '../../store/settings';
 import { useSpark } from '../../store/spark';
@@ -28,6 +29,9 @@ export function SparkProfileTab() {
   const [city, setCity] = useState(spark.city);
   const [bio, setBio] = useState(spark.bio);
   const [interests, setInterests] = useState(spark.interests);
+  const [aiIdea, setAiIdea] = useState('');
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiErr, setAiErr] = useState('');
 
   const stats = useMemo(() => {
     const vals = Object.values(spark.swiped ?? {});
@@ -54,6 +58,34 @@ export function SparkProfileTab() {
   };
 
   const patchCfg = (patch: Partial<typeof spark>) => update({ spark: { ...spark, ...patch } });
+
+  const runPersonaAi = async () => {
+    if (aiBusy) return;
+    setAiBusy(true);
+    setAiErr('');
+    try {
+      const st = useSettings.getState();
+      const draft = await generateSparkProfile(st, {
+        charName: userName || 'Me',
+        description: st.userDescription || '',
+        personality: '',
+        scenario: '',
+        tags: [],
+        skin: 'spark',
+        mode: 'persona',
+        userName: userName || 'Me',
+        idea: aiIdea.trim() || undefined,
+      });
+      if (draft.bio) setBio(draft.bio);
+      if (draft.interests.length > 0) setInterests(draft.interests.join(', '));
+      if (draft.age != null && !ageText.trim()) setAgeText(String(draft.age));
+      toast('Draft ready — tweak it and save', 'ok');
+    } catch (err) {
+      setAiErr(errorMessage(err));
+    } finally {
+      setAiBusy(false);
+    }
+  };
 
   return (
     <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-4 py-4" data-testid="spark-profile-tab">
@@ -141,6 +173,39 @@ export function SparkProfileTab() {
                 className={inputCls}
               />
             </label>
+            <div className="rounded-2xl border border-white/10 bg-black/25 p-3">
+              <div className="flex items-center gap-1.5 text-[10.5px] font-semibold tracking-wide text-zinc-300 uppercase">
+                <Sparkles size={13} /> Write my bio with AI
+              </div>
+              <p className="mt-1 text-[10.5px] leading-relaxed text-zinc-500">
+                Drafts your bio and interests from your persona description. Edit them, then save.
+              </p>
+              <input
+                value={aiIdea}
+                onChange={(e) => setAiIdea(e.target.value)}
+                aria-label="AI bio idea"
+                placeholder="Optional hint — e.g. funnier, more mysterious…"
+                className="mt-2 h-9 w-full rounded-xl border border-white/10 bg-black/25 px-3 text-[12.5px] text-zinc-100 placeholder:text-zinc-600 outline-none focus:border-white/25"
+              />
+              <button
+                type="button"
+                aria-label="Write my bio with AI"
+                disabled={aiBusy}
+                onClick={() => void runPersonaAi()}
+                className="tap-highlight mt-2 flex h-9 w-full items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.06] text-xs font-medium text-zinc-100 hover:bg-white/[0.1] disabled:opacity-50"
+              >
+                {aiBusy ? (
+                  <>
+                    <Loader2 size={13} className="animate-spin" /> Writing…
+                  </>
+                ) : (
+                  <>
+                    <Sparkles size={13} /> Write my bio with AI
+                  </>
+                )}
+              </button>
+              {aiErr && <p className="mt-1.5 text-[11px] leading-snug text-rose-300">{aiErr}</p>}
+            </div>
             <button
               type="button"
               onClick={saveProfile}
