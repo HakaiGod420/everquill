@@ -240,3 +240,14 @@ describe('thoughts extension — constant world setting + powers', () => {
     expect(plain).not.toContain('HIGH PRIORITY');
   });
 });
+
+describe('thoughts extension — RPG stats', () => {
+  it('passes canonical RPG stats into the thoughts request when provided', () => {
+    const input = thoughtsInputFrom(blankCharacter(), 'Jack', 'A drifter.', 'scene', 'reply', DEFAULT_THOUGHTS);
+    const [, withStats] = buildThoughtsMessages({ ...input, stats: '- Love: 90/100 (very high — overwhelming, drives choices)' });
+    expect(withStats.content).toContain('RPG stats — CANONICAL emotional state');
+    expect(withStats.content).toContain('- Love: 90/100');
+    const [, plain] = buildThoughtsMessages(input);
+    expect(plain.content).not.toContain('RPG stats');
+  });
+});

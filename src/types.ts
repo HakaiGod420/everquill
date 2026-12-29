@@ -372,8 +372,6 @@ export interface ThemeSettings {
   showAvatars: boolean;
   showTimestamps: boolean;
   showReasoning: boolean;
-  /** Reading style: classic roleplay bubbles or a messaging-app style thread. */
-  reading?: 'roleplay' | 'messaging';
   /** Left sidebar (characters list) hidden on tablet/desktop widths — re-open with the header button. */
   sidebarHidden?: boolean;
 }

@@ -309,9 +309,9 @@ export function MessageItem({
   /* ---------------- user message ---------------- */
   if (isUser) {
     return (
-      <div className="msg-row msg-row-user group anim-rise flex justify-end gap-2.5 sm:gap-4">
-        <div className="msg-body min-w-0 max-w-[84%] sm:max-w-[80%]">
-          <div className="msg-meta mb-1 flex items-center justify-end gap-2 px-1 text-[11px] text-zinc-500">
+      <div className="group anim-rise flex justify-end gap-2.5 sm:gap-4">
+        <div className="min-w-0 max-w-[84%] sm:max-w-[80%]">
+          <div className="mb-1 flex items-center justify-end gap-2 px-1 text-[11px] text-zinc-500">
             {inRecap && <RecapBadge align="right" />}
             {theme.showTimestamps && <span>{formatTime(msg.createdAt)}</span>}
             <span className="font-medium text-zinc-400">{userName}</span>
@@ -359,7 +359,7 @@ export function MessageItem({
   /* ---------------- assistant message ---------------- */
   const streaming = !!msg.pending;
   return (
-    <div className="msg-row msg-row-char group anim-rise flex gap-2.5 sm:gap-4">
+    <div className="group anim-rise flex gap-2.5 sm:gap-4">
       {theme.showAvatars && (
         <Avatar
           name={char.name}
@@ -369,8 +369,8 @@ export function MessageItem({
           textClass="text-sm sm:text-base"
         />
       )}
-      <div className="msg-body min-w-0 flex-1">
-        <div className="msg-meta mb-1 flex flex-wrap items-center gap-2 px-1 text-[11px]">
+      <div className="min-w-0 flex-1">
+        <div className="mb-1 flex flex-wrap items-center gap-2 px-1 text-[11px]">
           <span className="font-medium text-zinc-300">{char.name}</span>
           {inRecap && <RecapBadge />}
           {theme.showTimestamps && <span className="text-zinc-500">{formatTime(msg.createdAt)}</span>}
@@ -397,7 +397,7 @@ export function MessageItem({
 
         <div
           className={cx(
-            'bubble-ai rounded-2xl rounded-tl-md px-4 py-3 sm:px-5 sm:py-3.5',
+            'rounded-2xl rounded-tl-md px-4 py-3 sm:px-5 sm:py-3.5',
             BUBBLE_CLASS[theme.bubble],
             'max-w-full',
             inRecap && 'opacity-[0.78] saturate-[0.85]',

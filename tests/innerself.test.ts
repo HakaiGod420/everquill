@@ -652,3 +652,18 @@ describe('inner selves — prompt upgrade', () => {
     expect(LEGACY_INNER_PROMPTS[0]).not.toContain('real revision, not decoration');
   });
 });
+
+describe('inner selves — RPG stats drive the inner pass', () => {
+  it('includes the canonical RPG stats block in the inner request when given', () => {
+    const base = {
+      charName: 'Mirelle', userName: 'Hakai', defs: [def()], prior: {},
+      originalReply: 'She sets the lantern down.', history: 'Hakai: You came back.', cfg: DEFAULT_INNER_SELF_CONFIG,
+    };
+    const [plain, u0] = buildInnerMessages(base);
+    expect(u0.content).not.toContain('RPG stats');
+    const [, user] = buildInnerMessages({ ...base, stats: '- Love: 90/100 (very high — overwhelming, drives choices)' });
+    expect(user.content).toContain('RPG stats — CANONICAL emotional state');
+    expect(user.content).toContain('- Love: 90/100 (very high');
+    expect(plain.content).toContain('INNER SELVES');
+  });
+});

@@ -211,7 +211,7 @@ export function ChatView() {
               </div>
             </div>
           ) : (
-            <div className={cx('chat-thread flex flex-col gap-5 sm:gap-6', theme.reading === 'messaging' && 'chat-messaging')}>
+            <div className="flex flex-col gap-5 sm:gap-6">
               {messages.map((m, i) => {
                 const nowKept = i > 0 && inRecap.has(messages[i - 1].id) && !inRecap.has(m.id);
                 return (

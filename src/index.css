@@ -571,19 +571,3 @@ textarea {
     opacity: 1;
   }
 }
-
-/* ---------- Messaging-app reading style ---------- */
-.chat-messaging.chat-thread { gap: 8px; }
-.chat-messaging .chat-thread { gap: 8px; }
-.chat-messaging .msg-row { align-items: flex-end; gap: 8px; }
-.chat-messaging .msg-row .msg-meta { display: none; }
-.chat-messaging .msg-row-char .msg-body { flex: 0 1 auto; max-width: 86%; }
-.chat-messaging .msg-row-user .msg-body { max-width: 86%; }
-.chat-messaging .msg-row .bubble-ai,
-.chat-messaging .msg-row .bubble-user { padding: 10px 14px; }
-.chat-messaging .msg-row-char .bubble-ai { border-radius: 20px 20px 20px 5px; background: rgba(255, 255, 255, 0.06); }
-.chat-messaging .msg-row-user .bubble-user { border-radius: 20px 20px 5px 20px; }
-.chat-messaging .msg-row .msg-actions { margin-top: 4px; }
-.chat-messaging .msg-row .prose-rp p { margin: 0.2em 0; }
-.chat-messaging .msg-row .prose-rp p:first-child { margin-top: 0; }
-.chat-messaging .msg-row .prose-rp p:last-child { margin-bottom: 0; }

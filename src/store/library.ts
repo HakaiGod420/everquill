@@ -361,6 +361,7 @@ async function writeThoughtsFor(chatId: string, msgId: string): Promise<void> {
       ...input,
       worldSetting: worldSettingForThoughts(settings, char, sceneText),
       powers: powersForThoughts(settings.extensions.powers),
+      stats: statsBlock('rpg', settings.extensions.rpg, chat.rpg, char.name, settings.userName.trim() || 'Traveler'),
     });
     attachThoughts(chatId, msgId, text, reply);
   } catch {
@@ -393,6 +394,7 @@ async function finalizeInner(
     const char = useLibrary.getState().cards.find((c) => c.id === charId);
     if (!cfg?.enabled || !char) throw new Error('inner selves off');
     const defs = effectiveInnerSelves(char);
+    const chatNow = useLibrary.getState().chats.find((c) => c.id === chatId);
     const baseInput = {
       charName: char.name,
       charSummary: [char.description, char.personality, char.scenario ? `Scenario: ${char.scenario}` : '']
@@ -404,6 +406,7 @@ async function finalizeInner(
       originalReply: opts.reply,
       history: opts.historyText,
       powers: powersForThoughts(settings.extensions.powers),
+      stats: statsBlock('rpg', settings.extensions.rpg, chatNow?.rpg, char.name, settings.userName.trim() || 'Traveler'),
       userName: settings.userName.trim() || 'Traveler',
       cfg,
     };

@@ -325,3 +325,36 @@ describe('stats move in both directions', () => {
     expect(DEFAULT_TRACKER_PROMPT).toMatch(/money goes DOWN when \{\{user\}\} spends/);
   });
 });
+
+describe('RPG stats — real impact on the roleplay', () => {
+  it('states what each meter level means and orders the narrator to act on it', () => {
+    const block = statsBlock('rpg', { ...DEFAULT_RPG, enabled: true }, { love: 90, trust: 10, mood: 'wary' }, 'Liana', 'Jack');
+    expect(block).toContain('CANONICAL, and they MUST drive this reply');
+    expect(block).toContain('- Love: 90/100 (very high — overwhelming, drives choices)');
+    expect(block).toContain('- Trust: 10/100 (very low — almost gone, and it shows)');
+    expect(block).toContain('HOW THEY MUST AFFECT THE ROLEPLAY');
+    expect(block).toContain('Low values have consequences');
+    expect(block).toMatch(/where a meter is 0–35, Liana holds back/);
+    expect(block).toMatch(/High values \(65\+\) make Liana open/);
+    expect(block).toContain('Mood and Relationship are the current truth');
+    expect(block).toContain('show that shift');
+    expect(block).toContain('never mention the numbers');
+  });
+
+  it('bands meters by their own range, leaves text/number fields unbanded', () => {
+    const cfg = {
+      ...DEFAULT_RPG,
+      enabled: true,
+      fields: [
+        ...DEFAULT_RPG.fields,
+        { id: 'energy', label: 'Energy', icon: 'flame', color: '#fff', kind: 'meter' as const, value: 5, min: 0, max: 10 },
+      ],
+    };
+    const block = statsBlock('rpg', cfg, { energy: 9, love: 50, mood: 'calm', relationship: 'close' }, 'Liana', 'Jack');
+    expect(block).toContain('- Energy: 9/10 (very high — overwhelming, drives choices)'); // its own 0..10 range
+    expect(block).toContain('- Love: 50/100 (moderate — mixed, in flux)');
+    expect(block).toContain('- Mood: calm');
+    expect(block).toContain('- Relationship: close');
+    expect(block).not.toContain('- Mood: calm (');
+  });
+});

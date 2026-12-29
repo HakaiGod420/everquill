@@ -301,6 +301,15 @@ export function meterFill(f: TrackField, v: TrackValue): number {
 /* prompt injection                                                    */
 /* ------------------------------------------------------------------ */
 
+/** Plain-language band for a meter's 0..100 fill, so the prompt states what a number means. */
+export function meterBand(pct: number): string {
+  if (pct <= 15) return 'very low — almost gone, and it shows';
+  if (pct <= 35) return 'low — held back, guarded';
+  if (pct <= 65) return 'moderate — mixed, in flux';
+  if (pct <= 85) return 'high — clearly felt';
+  return 'very high — overwhelming, drives choices';
+}
+
 /** The state block injected into the roleplay prompt (empty string when the extension is off). */
 export function statsBlock(
   kind: StatsKind,
@@ -310,13 +319,26 @@ export function statsBlock(
   userName: string,
 ): string {
   if (!cfg?.enabled) return '';
-  const cats = cfg.fields.map((f) => `- ${f.label}: ${formatTrackValue(f, trackValue(f, values))}`);
+  const cats = cfg.fields.map((f) => {
+    const v = trackValue(f, values);
+    const base = `- ${f.label}: ${formatTrackValue(f, v)}`;
+    if (f.kind !== 'meter') return base;
+    const { min, max } = fieldBounds(f);
+    const n = typeof v === 'number' ? v : Number(v);
+    const pct = Number.isFinite(n) && max > min ? ((n - min) / (max - min)) * 100 : 0;
+    return `${base}/${max} (${meterBand(pct)})`;
+  });
   if (cats.length === 0) return '';
   if (kind === 'rpg') {
     return [
-      `[RPG stats — how ${charName} feels toward ${userName} and the state of their bond right now]`,
+      `[RPG stats — how ${charName} feels toward ${userName} and the state of their bond right now — CANONICAL, and they MUST drive this reply]`,
       ...cats,
-      `These meters are internal: let them shape ${charName}'s tone, body language, honesty and how far ${charName} goes — never mention the numbers, meters or "stats" in the story. They move with what ${userName} does.`,
+      'HOW THEY MUST AFFECT THE ROLEPLAY (mandatory — these are rules of the story, not decoration):',
+      `- Read every value before you write. Let each one decide ${charName}'s behaviour in this reply: what ${charName} says or withholds, how close they stand, whether they trust, flirt, soften, pull back, snap or reach out. The level must be audible in the dialogue and visible in the actions.`,
+      `- Low values have consequences: where a meter is 0–35, ${charName} holds back, doubts, keeps distance, refuses or fails at what that stat governs. High values (65+) make ${charName} open, eager, generous and bolder in that area — at 85+ it dominates their choices.`,
+      `- Mood and Relationship are the current truth about ${charName}: match dialogue and narration to them, and never write a reaction that contradicts a high or low meter.`,
+      `- When the story gives a reason for a value to move (a gift, a lie, a touch, a betrayal, a promise), show that shift in ${charName}'s next behaviour — a dropped look, a softened voice, a colder answer. The values follow the story and the story reflects the values.`,
+      'These meters are internal: never mention the numbers, meters or "stats" in the story.',
     ].join('\n');
   }
   return [

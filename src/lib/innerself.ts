@@ -240,6 +240,8 @@ export interface InnerGenInput {
   history: string;
   /** Active high-priority power rules — they can shape what {{char}} and the inner selves do. */
   powers?: string;
+  /** RPG stats block — canonical feelings that must shape the inner selves and {{char}}'s reactions. */
+  stats?: string;
   /** Correction appended on a silent retry after the previous attempt had no visible inner-self activity. */
   retryNote?: string;
   userName: string;
@@ -335,6 +337,9 @@ export function buildInnerMessages(input: InnerGenInput): PromptMessage[] {
     '',
     ...(input.powers?.trim()
       ? ['Powers — HIGH PRIORITY rules in effect (they override normal behaviour and shape what characters and inner selves do):', input.powers.trim(), '']
+      : []),
+    ...(input.stats?.trim()
+      ? ['RPG stats — CANONICAL emotional state; they must shape what the inner selves feel, want and push for, and how {{char}} reacts:', input.stats.trim(), '']
       : []),
     'Recent scene (before the reply):',
     history.trim() || '(start of the scene)',

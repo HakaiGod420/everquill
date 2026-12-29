@@ -51,6 +51,8 @@ export interface ThoughtsInput {
   worldSetting?: string;
   /** Active high-priority power rules — they can change what the character thinks and feels. */
   powers?: string;
+  /** RPG stats block — canonical feelings; the thought must match these values. */
+  stats?: string;
   maxWords: number;
   prompt: string;
 }
@@ -82,6 +84,11 @@ export function buildThoughtsMessages(input: ThoughtsInput): PromptMessage[] {
   if (input.powers?.trim()) {
     lines.push('Powers — HIGH PRIORITY rules in effect (they override normal behaviour and shape what characters think and feel):');
     lines.push(input.powers.trim());
+    lines.push('');
+  }
+  if (input.stats?.trim()) {
+    lines.push('RPG stats — CANONICAL emotional state (the thought must match these values — never contradict a high or low meter):');
+    lines.push(input.stats.trim());
     lines.push('');
   }
   lines.push('Recent scene (before the reply):');
