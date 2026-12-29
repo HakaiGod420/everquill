@@ -1,4 +1,5 @@
 import type { Connection, Preset, RuleBlock, Settings } from '../types';
+import { DEFAULT_SPARK } from './spark';
 import { DEFAULT_SUMMARIZE } from './summarize';
 import { DEFAULT_FORMAT_FIX } from './formatfix';
 import { DEFAULT_RPG, DEFAULT_TRACKER } from './stats';
@@ -427,6 +428,7 @@ export const DEFAULT_SETTINGS: Settings = {
   presets: builtinPresets(),
   worlds: [],
   activeWorldIds: [],
+  spark: { ...DEFAULT_SPARK, swiped: {} },
   extensions: {
     summarize: { ...DEFAULT_SUMMARIZE },
     formatting: { ...DEFAULT_FORMAT_FIX },

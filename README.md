@@ -33,6 +33,10 @@ Cards in (PNG / JSON)  →  prompt engine (presets · modules · lorebook · dep
 - **Optional extensions, off by default** — Story recap (numbered recaps that accumulate), RPG stats, Chat
   tracker and a deterministic formatting fix. Each has its own settings, its own model route, and turning one
   off never deletes data.
+- **Spark — dating-app game mode** — your cards as dating profiles: swipe or pass, match, then chat like a real
+  messaging app (short bubbles, emojis, imagined photos and voice notes; no narration, no asterisks). Multiverse
+  skins: a modern card gets *Spark*, a medieval one *Looking Glass*, a space-age one *NovaLink*. Matches may
+  double-text if you leave them on read.
 - **Yours end to end** — server-side storage in `./data/*.json` shared by every device on your network, a
   browser-only fallback when hosted statically, backup / restore as JSON, and no telemetry.
 
@@ -475,6 +479,45 @@ How they work:
   is phone-first: preview + name + delete on one row, **Icon** / **Type** selects side by side, colour swatches
   that wrap, and **Default / Min / Max** in a 3-column grid (no horizontal overflow down to 320px).
 
+### Spark — dating-app game mode
+
+Everquill's second game mode. Open the sidebar and tap **Spark — dating mode**; it takes over the screen as its own
+phone-shaped app (close it with the ✕ to go back to roleplay at any point). Nothing about your normal chats or
+cards changes.
+
+- **The deck.** Every character card becomes a dating profile: photo (its avatar, or a gradient with its initial),
+  name, age, a one-line headline, bio, interests, "looking for" and a distance chip. Age/tagline/bio/interests are
+  derived from the card text the first time (age from "27 years old"/"age: 27" if present, otherwise a stable
+  guess), and you can edit any field — or force the app skin — from the card's **i** button → *Edit*; edits are
+  stored on the card as `dating` and only used by Spark. Swipe the card (drag it) or tap ✕ pass / ⭐ super-like /
+  ♥ like. Like → match celebration ("It's a match!" / "The glass warms" / "Link established").
+- **Multiverse skins.** One mechanic, three flavours picked per card: **Spark** (modern phone app),
+  **Looking Glass** (medieval/fantasy — a magic mirror, distances in days' ride and "years apart"), **NovaLink**
+  (far-future — "jumps away"). The header, match screen, bubble gradient and copy follow the top card's skin.
+- **Pure texting.** Chats are messages, not roleplay: the model is told never to narrate or use `*actions*`, no
+  prose, no speaking for you — only what the character would type, 1–4 short bubbles at a time. Replies come back
+  as strict JSON (`{"messages":[{text},{photo},{voice}]}`); plain-text replies are still accepted and cleaned up.
+  Bubbles arrive one by one behind a typing indicator, with timestamps, day separators and a Delivered → Seen
+  receipt under your last message.
+- **Imagined media.** Emojis (pick from the Smile row), *photos* and *voice notes* are HTML only — no files or
+  synthesis. A photo bubble is a CSS "snapshot" (gradient + emoji motif picked from the description + its caption);
+  a voice note is a playable waveform with a duration and an `Aa` transcript toggle. The character sends these on
+  its own too; you can send them from the Image / Mic buttons above the composer.
+- **They text first, and they follow up.** A fresh match's opener is generated when you open the chat. If you
+  leave them on read, `useSpark.proactiveTick()` (every 15 s while Spark is open, plus once ~2.5 s after opening)
+  asks matches whose last message is still unanswered and older than **Wait before a follow-up** (default 75 s) to
+  send their own follow-up — up to **Max unanswered follow-ups** (default 2), reset when you reply. Canned
+  fallbacks keep a chat alive if the model fails. Tune both in Spark → Profile (and switch double-texting off).
+- **Your profile.** Spark → Profile edits your own age, city, bio and interests (`settings.spark`, synced with
+  settings); name and picture come from Settings → Persona. Chat list shows unread badges, "typing…" and previews
+  like `📷 caption`, `🎤 Voice note · 0:07`; unmatch from the chat header (the profile returns to the deck).
+- **Storage.** A match is a normal `Chat` with `mode: 'spark'` and `spark: {matchedAt, seenAt, follows}`; messages
+  use the existing `ChatMessage` plus `sparkMedia` for photo/voice. They live in `data/chats.json` and sync to
+  other devices like any chat, but are hidden from the roleplay chat list/engine (sidebar, Chats sheet,
+  `openCharacter`). Swipe decisions live in `settings.spark.swiped`. Tests: `tests/spark.test.ts`.
+
+---
+
 ### Privacy & persistence
 
 **Server storage (default when served by `server.mjs` / `start.bat` / Termux):** the library lives in the
@@ -540,7 +583,7 @@ src/
   components/       Sidebar, ChatHeader, ChatView, MessageItem, Composer, Welcome, Lightbox,
                     ConnectionTab (connections + task routing),
                     CharacterSheet, ChatsSheet, SettingsSheet, PromptEditor, ExtensionsTab, ui primitives
-tests/              vitest suites (cards, macros, prompt/worldinfo, chat, backup, llm, summarize, settings, empty-reply, presets, formatfix, greeting, sync, stats, dialogue) — 155 tests
+tests/              vitest suites (cards, macros, prompt/worldinfo, chat, backup, llm, summarize, settings, empty-reply, presets, formatfix, greeting, sync, stats, dialogue) — 311 tests
 tools/              build-samples.mjs, mock-llm.mjs, peek.mjs, pack-termux.py
 docs/screenshots/   README screenshots (demo data only)
 .github/workflows/  CI: typecheck, tests, build, server smoke test
@@ -554,7 +597,7 @@ termux-install.sh   Termux bootstrap
 
 ```bash
 npm run dev            # Vite dev server on http://127.0.0.1:5183
-npm test               # vitest (node) — 155 tests
+npm test               # vitest (node) — 311 tests
 npm run samples        # rebuild the two original starter cards + samples/index.json
 npm run build          # tsc --noEmit + vite build → dist/
 node tools/mock-llm.mjs  # OpenAI-compatible streaming mock on :8123 (logs to tools/mock-requests.jsonl)

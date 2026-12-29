@@ -1,0 +1,243 @@
+import { useMemo, useState } from 'react';
+import { Flame, Heart, RotateCcw, Sparkles, Trash2 } from 'lucide-react';
+import { DEFAULT_SPARK, sparkChats } from '../../lib/spark';
+import { useLibrary } from '../../store/library';
+import { useSettings } from '../../store/settings';
+import { useSpark } from '../../store/spark';
+import { useUi } from '../../store/ui';
+import { NumInput, Toggle, inputCls, textareaCls } from '../ui';
+import { SKIN_GRADIENT } from './SparkVisuals';
+
+/* ------------------------------------------------------------------ */
+/* Profile tab — your own dating profile + Spark settings              */
+/* ------------------------------------------------------------------ */
+
+export function SparkProfileTab() {
+  const userName = useSettings((s) => s.userName);
+  const userAvatar = useSettings((s) => s.userAvatar);
+  const spark = useSettings((s) => s.spark ?? DEFAULT_SPARK);
+  const update = useSettings((s) => s.update);
+  const chats = useLibrary((s) => s.chats);
+  const resetDeck = useSpark((s) => s.resetDeck);
+  const setOpen = useSpark((s) => s.setOpen);
+  const stopAll = useSpark((s) => s.stopAll);
+  const setTab = useSpark((s) => s.setTab);
+  const toast = useUi((s) => s.toast);
+
+  const [ageText, setAgeText] = useState(spark.age != null ? String(spark.age) : '');
+  const [city, setCity] = useState(spark.city);
+  const [bio, setBio] = useState(spark.bio);
+  const [interests, setInterests] = useState(spark.interests);
+
+  const stats = useMemo(() => {
+    const vals = Object.values(spark.swiped ?? {});
+    return {
+      matches: sparkChats(chats).length,
+      liked: vals.filter((v) => v === 'l').length,
+      passed: vals.filter((v) => v === 'p').length,
+    };
+  }, [chats, spark.swiped]);
+
+  const saveProfile = () => {
+    const n = Number(ageText.replace(/[^\d]/g, ''));
+    const age = Number.isFinite(n) && n >= 18 && n <= 5000 ? n : null;
+    update({
+      spark: {
+        ...spark,
+        age,
+        city: city.trim().slice(0, 80),
+        bio: bio.trim().slice(0, 600),
+        interests: interests.trim().slice(0, 300),
+      },
+    });
+    toast('Spark profile saved', 'ok');
+  };
+
+  const patchCfg = (patch: Partial<typeof spark>) => update({ spark: { ...spark, ...patch } });
+
+  return (
+    <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-4 py-4" data-testid="spark-profile-tab">
+      <div className="space-y-4 pb-4">
+        {/* you */}
+        <section className="rounded-3xl border border-white/[0.07] bg-white/[0.03] p-4">
+          <div className="flex items-center gap-3.5">
+            <div className="relative">
+              <div className="h-[76px] w-[76px] overflow-hidden rounded-[24px] border-2 border-white/15 bg-[#141420]">
+                {userAvatar ? (
+                  <img src={userAvatar} alt={userName || 'You'} className="h-full w-full object-cover" />
+                ) : (
+                  <div
+                    className="grid h-full w-full place-items-center text-2xl font-semibold text-white/90"
+                    style={{ background: SKIN_GRADIENT.spark }}
+                  >
+                    {(userName.trim()[0] ?? '?').toUpperCase()}
+                  </div>
+                )}
+              </div>
+              <span className="absolute -right-1.5 -bottom-1.5 grid h-7 w-7 place-items-center rounded-full border-2 border-[#0f0f1b] text-sm" style={{ background: SKIN_GRADIENT.spark }}>
+                <span aria-hidden>🔥</span>
+              </span>
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="text-[10px] font-semibold tracking-[0.22em] text-zinc-500 uppercase">Your profile</div>
+              <div className="font-display truncate text-xl font-semibold text-white">{userName.trim() || 'Traveler'}</div>
+              <p className="mt-1 text-[11px] leading-snug text-zinc-500">
+                Your name and photo come from Settings → Persona. Edit them there to change how matches see you.
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-4 grid grid-cols-3 gap-2">
+            {[
+              { label: 'matches', value: stats.matches, icon: <Heart size={13} /> },
+              { label: 'liked', value: stats.liked, icon: <Flame size={13} /> },
+              { label: 'passed', value: stats.passed, icon: <Trash2 size={13} /> },
+            ].map((s) => (
+              <div key={s.label} className="rounded-2xl border border-white/[0.06] bg-black/20 px-3 py-2.5 text-center">
+                <div className="font-display text-xl font-semibold text-white">{s.value}</div>
+                <div className="mt-0.5 flex items-center justify-center gap-1 text-[10px] tracking-wide text-zinc-500 uppercase">
+                  {s.icon} {s.label}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="mt-4 space-y-3">
+            <div className="grid grid-cols-[92px_1fr] gap-2">
+              <label className="block">
+                <span className="mb-1 block text-[10.5px] font-medium tracking-wide text-zinc-500 uppercase">Age</span>
+                <input
+                  value={ageText}
+                  onChange={(e) => setAgeText(e.target.value.replace(/[^\d]/g, '').slice(0, 4))}
+                  inputMode="numeric"
+                  placeholder="—"
+                  aria-label="Your Spark age"
+                  className={inputCls}
+                />
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-[10.5px] font-medium tracking-wide text-zinc-500 uppercase">City / place</span>
+                <input value={city} onChange={(e) => setCity(e.target.value)} placeholder="e.g. Prague" aria-label="Your Spark city" className={inputCls} />
+              </label>
+            </div>
+            <label className="block">
+              <span className="mb-1 block text-[10.5px] font-medium tracking-wide text-zinc-500 uppercase">Bio</span>
+              <textarea
+                value={bio}
+                onChange={(e) => setBio(e.target.value)}
+                rows={3}
+                placeholder="A line or two about you — the version you'd actually put on a dating app."
+                aria-label="Your Spark bio"
+                className={textareaCls}
+              />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-[10.5px] font-medium tracking-wide text-zinc-500 uppercase">Interests</span>
+              <input
+                value={interests}
+                onChange={(e) => setInterests(e.target.value)}
+                placeholder="coffee, bad jokes, long walks (comma separated)"
+                aria-label="Your Spark interests"
+                className={inputCls}
+              />
+            </label>
+            <button
+              type="button"
+              onClick={saveProfile}
+              className="gradient-accent glow-accent tap-highlight flex h-10 w-full items-center justify-center gap-2 rounded-xl text-sm font-semibold text-white"
+            >
+              <Sparkles size={15} /> Save my profile
+            </button>
+          </div>
+        </section>
+
+        {/* matching behaviour */}
+        <section className="rounded-3xl border border-white/[0.07] bg-white/[0.03] p-4">
+          <h3 className="font-display text-base font-semibold text-white">When you don’t reply</h3>
+          <p className="mt-1 text-[11.5px] leading-relaxed text-zinc-500">
+            Matches can text you on their own — a follow-up if you leave them on read, or a hello hours later when you come back.
+          </p>
+          <div className="mt-3 space-y-3">
+            <Toggle
+              checked={spark.doubleText}
+              onChange={(v) => patchCfg({ doubleText: v })}
+              label="Let matches double-text"
+              hint="They send their own follow-ups while you’re silent (they never guilt-trip you)."
+            />
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-sm text-zinc-200">Wait before a follow-up</div>
+                <div className="text-[11px] text-zinc-500">Seconds of silence before they text again (20–1800).</div>
+              </div>
+              <NumInput
+                value={spark.doubleTextDelay}
+                onCommit={(v) => patchCfg({ doubleTextDelay: v })}
+                min={20}
+                max={1800}
+                ariaLabel="Spark follow-up delay"
+                className="w-20"
+              />
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-sm text-zinc-200">Max unanswered follow-ups</div>
+                <div className="text-[11px] text-zinc-500">Then they leave the ball in your court (1–5).</div>
+              </div>
+              <NumInput
+                value={spark.maxFollows}
+                onCommit={(v) => patchCfg({ maxFollows: v })}
+                min={1}
+                max={5}
+                ariaLabel="Spark max follow-ups"
+                className="w-16"
+              />
+            </div>
+          </div>
+        </section>
+
+        {/* deck */}
+        <section className="rounded-3xl border border-white/[0.07] bg-white/[0.03] p-4">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <h3 className="font-display text-base font-semibold text-white">The deck</h3>
+              <p className="mt-1 text-[11.5px] text-zinc-500">{stats.liked + stats.passed} cards swiped so far.</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                resetDeck();
+                toast('Deck shuffled — everyone is back', 'ok');
+                setTab('discover');
+              }}
+              className="tap-highlight flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.05] px-3 text-xs font-medium text-zinc-100 hover:bg-white/[0.1]"
+            >
+              <RotateCcw size={13} /> Shuffle deck
+            </button>
+          </div>
+        </section>
+
+        {/* how it works */}
+        <section className="rounded-3xl border border-white/[0.07] bg-white/[0.03] p-4">
+          <h3 className="font-display text-base font-semibold text-white">How Spark works</h3>
+          <ul className="mt-2 space-y-1.5 text-[11.5px] leading-relaxed text-zinc-400">
+            <li>• Every character card becomes a dating profile — age, bio and interests are guessed from the card, and you can edit any of it via the card’s profile.</li>
+            <li>• It’s a multiverse app: a modern card gets Spark, a medieval one gets the Looking Glass, a space-age one gets NovaLink. Same mechanic, different flavour.</li>
+            <li>• Chat is plain texting — short bubbles, emojis, imagined photos and voice notes. No narration, no asterisks, no actions.</li>
+            <li>• Your normal roleplay chats are untouched: Spark conversations live in their own list.</li>
+          </ul>
+        </section>
+
+        <button
+          type="button"
+          onClick={() => {
+            stopAll();
+            setOpen(false);
+          }}
+          className="tap-highlight h-11 w-full rounded-2xl border border-white/10 bg-white/[0.03] text-sm font-medium text-zinc-300 hover:bg-white/[0.07]"
+        >
+          Back to Everquill
+        </button>
+      </div>
+    </div>
+  );
+}

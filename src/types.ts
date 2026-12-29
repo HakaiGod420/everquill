@@ -141,6 +141,8 @@ export interface Character {
   depthPrompt?: DepthPrompt;
   /** Inner selves defined for this card (AI characters only — {{user}} never has one). */
   inners?: InnerSelfDef[];
+  /** Optional Spark dating-app profile (derived from the card when missing, editable in Spark mode). */
+  dating?: DatingProfile;
   source: 'png' | 'json' | 'builtin' | 'manual';
   spec: string;
   createdAt: number;
@@ -167,6 +169,8 @@ export interface ChatMessage {
   innerSwipes?: (InnerSelfMessageData | null)[];
   /** Reply finished but is held behind a loading animation while inner selves are written. */
   revealing?: boolean;
+  /** Spark dating-app message media (a pretend photo or voice note instead of / beside text). */
+  sparkMedia?: SparkMedia;
   /** Private thoughts of the character for the current swipe (Thoughts extension). */
   thoughts?: string;
   /** Per-swipe thoughts (parallel to `swipes`); `thoughts` mirrors the current swipe. */
@@ -212,6 +216,10 @@ export interface Chat {
   trackerUpdatedAt?: number;
   /** Live campaign state of the Seduction extension for this chat. */
   scheme?: SeductionState;
+  /** Set for Spark (dating-app mode) chats — hidden from the roleplay chat lists and engine. */
+  mode?: 'spark';
+  /** Spark match state (seen marker, follow-ups). */
+  spark?: SparkChatState;
 }
 
 /** Summarize extension — condenses older messages into a recap that replaces them in the prompt. */
@@ -270,6 +278,68 @@ export interface StatsExtConfig {
   fields: TrackField[];
   /** Instruction for the updater model ({{char}} / {{user}} work). */
   prompt: string;
+}
+
+/* ------------------------------------------------------------------ */
+/* Spark — dating-app game mode (cards become profiles; texting only)  */
+/* ------------------------------------------------------------------ */
+
+/** Which "dating app" a card sees: a modern phone app, an arcane mirror, or a neural link. */
+export type SparkSkin = 'spark' | 'mirror' | 'holo';
+
+/** A card's dating profile — auto-derived from the card, editable in Spark mode. */
+export interface DatingProfile {
+  age: number | null;
+  /** One-line headline, e.g. "Knight of the pale court". */
+  tagline: string;
+  bio: string;
+  interests: string[];
+  lookingFor: string;
+  /** Override the auto-detected app skin. */
+  skin?: SparkSkin;
+}
+
+/** One output bubble of a Spark reply (text, pretend photo, or voice note). */
+export type SparkBubble =
+  | { kind: 'text'; text: string }
+  | { kind: 'photo'; of: string; caption?: string }
+  | { kind: 'voice'; text: string; sec: number };
+
+/** Imaginary media in a Spark message: a staged photo or a voice note (rendered as HTML, no real file). */
+export interface SparkMedia {
+  type: 'photo' | 'voice';
+  /** Photo: what the picture shows (also picks the visual). Voice: spoken words (transcript). */
+  of?: string;
+  text?: string;
+  caption?: string;
+  /** Voice note length in seconds. */
+  sec?: number;
+}
+
+/** Per-chat Spark state stored on the chat. */
+export interface SparkChatState {
+  matchedAt: number;
+  /** When the user last viewed this chat (unread = assistant messages newer than this). */
+  seenAt?: number;
+  /** Consecutive unanswered follow-ups the character sent. */
+  follows: number;
+  followTimes?: number[];
+}
+
+/** Spark mode settings (your own dating profile, follow-up behaviour, swiped cards). */
+export interface SparkConfig {
+  age: number | null;
+  city: string;
+  bio: string;
+  interests: string;
+  /** Characters may send their own follow-up messages when you don't reply. */
+  doubleText: boolean;
+  /** Seconds without an answer before a follow-up is considered. */
+  doubleTextDelay: number;
+  /** Maximum unanswered follow-ups per chat before they stop. */
+  maxFollows: number;
+  /** Cards already swiped: 'p' = passed, 'l' = liked. */
+  swiped: Record<string, 'p' | 'l'>;
 }
 
 export interface ExtensionsConfig {
@@ -518,6 +588,8 @@ export interface Settings {
   activeWorldIds: string[];
   /** Optional add-ons — everything off by default. */
   extensions: ExtensionsConfig;
+  /** Spark dating-app mode (your profile + swipes). */
+  spark: SparkConfig;
   enterToSend: boolean;
   autoScroll: boolean;
   theme: ThemeSettings;

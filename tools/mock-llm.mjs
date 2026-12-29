@@ -63,6 +63,44 @@ function buildInnerReply(body) {
   return JSON.stringify(payload);
 }
 
+function buildSparkReply(body) {
+  const messages = Array.isArray(body.messages) ? body.messages : [];
+  const system = messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
+  const nonSys = messages.filter((m) => m.role !== 'system');
+  const lastUser = String(nonSys[nonSys.length - 1]?.content ?? '');
+  const nameMatch = /texting (.+?) on /.exec(system);
+  const userName = nameMatch ? nameMatch[1].trim() : 'you';
+  const text = (t) => ({ text: t });
+  if (/first message/i.test(lastUser) && /nobody has texted/i.test(system)) {
+    return JSON.stringify({
+      messages: [text(`hey ${userName} 👋 your profile actually made me stop scrolling`), text('so what does someone like you do for fun around here?')],
+    });
+  }
+  if (/follow-up #/i.test(system)) {
+    return JSON.stringify({ messages: [text('okay I’m just gonna say it — I had a good time talking to you 👀')] });
+  }
+  const assistants = messages.filter((m) => m.role === 'assistant').length;
+  if (assistants === 1) {
+    return JSON.stringify({
+      messages: [
+        text('haha okay that’s a good answer 😏'),
+        { photo: { of: 'a mug of coffee on a windowsill, golden hour light', caption: 'my current situation. enjoy the view' } },
+      ],
+    });
+  }
+  if (assistants === 2) {
+    return JSON.stringify({
+      messages: [
+        { voice: { text: 'so I was thinking about what you said and honestly? you might be right', sec: 7 } },
+        text('what are you doing tonight?'),
+      ],
+    });
+  }
+  return JSON.stringify({
+    messages: [text('noted 📝'), text('tell me something true and I’ll tell you something true back')],
+  });
+}
+
 function buildReply(body) {
   const messages = Array.isArray(body.messages) ? body.messages : [];
   const system = messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
@@ -75,6 +113,7 @@ function buildReply(body) {
   const impersonate = messages.some((m) => m.role === 'system' && /Write .*next message only/.test(m.content));
 
   // Extension passes used by the mock for offline end-to-end tests
+  if (/^\[Spark dating app/m.test(system)) return buildSparkReply(body);
   if (/^\[Seduction planner\]/m.test(system) || /Seduction planner\]/m.test(system)) {
     return JSON.stringify({
       stage: 'courtship',

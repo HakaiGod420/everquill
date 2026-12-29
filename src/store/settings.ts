@@ -9,6 +9,7 @@ import { DEFAULT_INNER_PROMPT, DEFAULT_INNER_SELF_CONFIG, isLegacyInnerPrompt } 
 import { DEFAULT_THOUGHTS } from '../lib/thoughts';
 import { DEFAULT_POWERS, newPowerRule } from '../lib/powers';
 import { DEFAULT_SEDUCTION } from '../lib/seduction';
+import { DEFAULT_SPARK, clampSparkConfig } from '../lib/spark';
 
 export const SETTINGS_KEY = 'everquill.settings.v1';
 
@@ -137,6 +138,7 @@ export function settingsData(s: Settings): Settings {
     worlds: s.worlds ?? [],
     activeWorldIds: s.activeWorldIds ?? [],
     extensions: s.extensions,
+    spark: s.spark ?? { ...DEFAULT_SPARK, swiped: {} },
     enterToSend: s.enterToSend,
     autoScroll: s.autoScroll,
     theme: s.theme,
@@ -267,6 +269,7 @@ export function mergePersistedSettings(current: Settings, p: Partial<Settings> &
           }),
       },
     },
+    spark: clampSparkConfig(current.spark, p.spark),
     thinkingBudget:
       typeof p.thinkingBudget === 'number' && Number.isFinite(p.thinkingBudget)
         ? Math.max(0, p.thinkingBudget)

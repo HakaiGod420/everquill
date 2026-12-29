@@ -26,7 +26,7 @@ export function ChatsSheet() {
   const [confirmClear, setConfirmClear] = useState(false);
 
   const list = useMemo(
-    () => chats.filter((c) => c.characterId === char?.id).sort((a, b) => b.updatedAt - a.updatedAt),
+    () => chats.filter((c) => c.characterId === char?.id && c.mode !== 'spark').sort((a, b) => b.updatedAt - a.updatedAt),
     [chats, char?.id],
   );
 

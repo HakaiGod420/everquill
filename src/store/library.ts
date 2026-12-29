@@ -604,6 +604,8 @@ interface LibraryStore {
   generating: boolean;
   /** True while the Summarize extension is writing a recap. */
   summarizing: boolean;
+  /** True while Spark mode is waiting on a model reply (pauses server pulls so nothing is overwritten). */
+  sparkBusy: boolean;
 
   load: () => Promise<void>;
   addCharacters: (chars: Character[]) => Promise<Character[]>;
@@ -869,6 +871,7 @@ export const useLibrary = create<LibraryStore>()((set, get) => {
     activeChatId: null,
     generating: false,
     summarizing: false,
+    sparkBusy: false,
     statsBusy: { rpg: false, tracker: false },
 
     /* ---------------- loading & cards ---------------- */
@@ -994,7 +997,7 @@ export const useLibrary = create<LibraryStore>()((set, get) => {
       const char = s.cards.find((c) => c.id === charId);
       if (!char) return;
       const latest = s.chats
-        .filter((c) => c.characterId === charId)
+        .filter((c) => c.characterId === charId && c.mode !== 'spark')
         .sort((a, b) => b.updatedAt - a.updatedAt)[0];
       if (latest) {
         set({ activeCharId: charId, activeChatId: latest.id });
@@ -1041,7 +1044,9 @@ export const useLibrary = create<LibraryStore>()((set, get) => {
         set({ chats: remaining });
         return;
       }
-      const next = remaining.filter((c) => c.characterId === chat.characterId).sort((a, b) => b.updatedAt - a.updatedAt)[0];
+      const next = remaining
+        .filter((c) => c.characterId === chat.characterId && c.mode !== 'spark')
+        .sort((a, b) => b.updatedAt - a.updatedAt)[0];
       if (next) {
         set({ chats: remaining, activeChatId: next.id, activeCharId: next.characterId });
       } else {

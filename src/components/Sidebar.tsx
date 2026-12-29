@@ -1,9 +1,10 @@
 import { useMemo, useRef, useState } from 'react';
-import { Feather, Search, Settings, Star, Upload, UserPlus, X } from 'lucide-react';
+import { ChevronRight, Feather, Flame, Search, Settings, Star, Upload, UserPlus, X } from 'lucide-react';
 import { importFiles } from '../lib/files';
 import { useLibrary } from '../store/library';
 import { useSettings } from '../store/settings';
 import { useUi } from '../store/ui';
+import { useSpark } from '../store/spark';
 import { Avatar, IconButton } from './ui';
 
 export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
@@ -94,6 +95,37 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         <IconButton label="Import character cards" title="Import cards (.png / .json)" onClick={() => fileRef.current?.click()}>
           <Upload size={17} />
         </IconButton>
+      </div>
+
+      {/* Spark — dating-app game mode */}
+      <div className="px-3 pb-3">
+        <button
+          type="button"
+          data-testid="open-spark"
+          onClick={() => {
+            closeSheet();
+            onNavigate?.();
+            useSpark.getState().setOpen(true);
+          }}
+          className="tap-highlight flex w-full items-center gap-3 rounded-2xl border border-rose-400/20 bg-gradient-to-r from-rose-500/[0.16] via-orange-400/[0.07] to-transparent px-3 py-2.5 text-left hover:border-rose-400/35"
+        >
+          <span
+            className="grid h-9 w-9 shrink-0 place-items-center rounded-xl text-white shadow-lg"
+            style={{ background: 'linear-gradient(135deg,#ff4d6d 0%,#ff7a45 55%,#ffb347 100%)' }}
+          >
+            <Flame size={17} />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="flex items-center gap-1.5 text-[13px] font-semibold text-white">
+              Spark
+              <span className="rounded-full bg-rose-400/15 px-1.5 py-px text-[8.5px] font-semibold tracking-wider text-rose-200 uppercase">
+                dating mode
+              </span>
+            </span>
+            <span className="mt-0.5 block truncate text-[11px] text-zinc-400">Swipe cards, match & text like a dating app</span>
+          </span>
+          <ChevronRight size={15} className="shrink-0 text-zinc-500" />
+        </button>
       </div>
 
       {/* character list */}

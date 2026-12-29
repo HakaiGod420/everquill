@@ -200,7 +200,7 @@ function anyBusy(): boolean {
 async function pollOnce(force = false): Promise<void> {
   if (useUi.getState().storage.mode !== 'server' || applying) return;
   const lib = useLibrary.getState();
-  if (!force && (lib.generating || lib.summarizing || anyBusy())) return;
+  if (!force && (lib.generating || lib.summarizing || lib.sparkBusy || anyBusy())) return;
   let meta: { updatedAt?: Record<string, number> } | null = null;
   try {
     const r = await fetch('/api/meta', { cache: 'no-store' });

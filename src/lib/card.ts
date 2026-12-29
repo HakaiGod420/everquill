@@ -1,5 +1,6 @@
 import type { Character, DepthPrompt, InnerSelfDef, InjectRole, LoreEntry, Lorebook } from '../types';
 import { INNER_COLORS, DEFAULT_INNER_RULES } from './innerself';
+import { normalizeDatingProfile } from './spark';
 import { embedCardPng, extractPngCard, isPng } from './png';
 import { bytesToDataUrl, num, uid } from './util';
 
@@ -228,6 +229,7 @@ export function normalizeCard(raw: unknown, source: Character['source'] = 'json'
     fav: favRaw === true || favRaw === 'true' || favRaw === 1,
     lorebook: normalizeLorebook(data.character_book ?? data.world_info ?? data.lorebook),
     inners: normalizeInners(data.inners),
+    dating: normalizeDatingProfile(data.dating ?? extensions.dating),
     depthPrompt,
     source,
     spec: spec || (data.first_mes !== undefined ? 'v1' : 'everquill'),

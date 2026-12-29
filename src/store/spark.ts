@@ -1,0 +1,394 @@
+import { create } from 'zustand';
+import type { Chat, DatingProfile, SparkBubble } from '../types';
+import { dbDelete, dbPut } from '../lib/db';
+import {
+  DEFAULT_SPARK,
+  bubbleToMessage,
+  deriveProfile,
+  fallbackFollowUp,
+  fallbackOpener,
+  gapText,
+  generateSpark,
+  makeSparkChat,
+  normalizeDatingProfile,
+  personaFromSettings,
+  sparkChatForChar,
+  sparkHash,
+} from '../lib/spark';
+import { errorMessage, isAbortError } from '../lib/util';
+import { useLibrary } from './library';
+import { useSettings } from './settings';
+import { useUi } from './ui';
+
+const controllers = new Map<string, AbortController>();
+const active = new Set<string>();
+const lastFailAt = new Map<string, number>();
+
+const sleep = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('Aborted', 'AbortError'));
+      return;
+    }
+    const t = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(t);
+      reject(new DOMException('Aborted', 'AbortError'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+
+function putChat(chat: Chat, opts: { touch?: boolean; persist?: boolean } = {}): void {
+  const next = opts.touch === false ? chat : { ...chat, updatedAt: Date.now() };
+  const chats = useLibrary.getState().chats;
+  const list = chats.some((c) => c.id === chat.id) ? chats.map((c) => (c.id === chat.id ? next : c)) : [next, ...chats];
+  useLibrary.setState({ chats: list });
+  if (opts.persist !== false) void dbPut('chats', next).catch(() => undefined);
+}
+
+function currentChat(chatId: string): Chat | undefined {
+  return useLibrary.getState().chats.find((c) => c.id === chatId && c.mode === 'spark');
+}
+
+interface SparkStore {
+  open: boolean;
+  tab: 'discover' | 'chats' | 'profile';
+  activeChatId: string | null;
+  typing: Record<string, boolean>;
+  busy: Record<string, boolean>;
+  /** Last created match (shows the match celebration overlay until dismissed). */
+  match: { charId: string; chatId: string } | null;
+  /** Character id whose dating-profile sheet is open. */
+  profileOf: string | null;
+  profileEdit: boolean;
+
+  setOpen: (open: boolean) => void;
+  setTab: (tab: 'discover' | 'chats' | 'profile') => void;
+  openChat: (chatId: string) => void;
+  closeChat: () => void;
+  dismissMatch: () => void;
+  openProfile: (charId: string, edit?: boolean) => void;
+  closeProfile: () => void;
+  swipe: (charId: string, dir: 'pass' | 'like') => void;
+  ensureOpener: (chatId: string) => Promise<void>;
+  send: (chatId: string, bubbles: SparkBubble[]) => Promise<void>;
+  followUp: (chatId: string) => Promise<void>;
+  markSeen: (chatId: string) => void;
+  unmatch: (chatId: string) => void;
+  resetDeck: () => void;
+  proactiveTick: () => void;
+  updateProfile: (charId: string, patch: Partial<DatingProfile>) => Promise<void>;
+  stopAll: () => void;
+}
+
+export const useSpark = create<SparkStore>()((set, get) => {
+  function begin(chatId: string): AbortController {
+    controllers.get(chatId)?.abort();
+    const ctrl = new AbortController();
+    controllers.set(chatId, ctrl);
+    active.add(chatId);
+    useLibrary.setState({ sparkBusy: true });
+    set((s) => ({ busy: { ...s.busy, [chatId]: true }, typing: { ...s.typing, [chatId]: true } }));
+    return ctrl;
+  }
+
+  function end(chatId: string, ctrl: AbortController): void {
+    if (controllers.get(chatId) === ctrl) {
+      controllers.delete(chatId);
+      active.delete(chatId);
+    }
+    const stillActive = controllers.has(chatId);
+    set((s) => ({
+      busy: { ...s.busy, [chatId]: stillActive },
+      typing: { ...s.typing, [chatId]: stillActive },
+    }));
+    useLibrary.setState({ sparkBusy: active.size > 0 });
+  }
+
+  const setTyping = (chatId: string, on: boolean) => set((s) => ({ typing: { ...s.typing, [chatId]: on } }));
+
+  /** Shows the typing dots, appends the bubbles one by one, then stops. */
+  async function deliver(chatId: string, bubbles: SparkBubble[], signal: AbortSignal): Promise<void> {
+    for (let i = 0; i < bubbles.length; i++) {
+      if (signal.aborted) break;
+      if (i > 0) {
+        setTyping(chatId, true);
+        await sleep(450 + Math.random() * 550, signal);
+      }
+      const chat = currentChat(chatId);
+      if (!chat) break;
+      const msg = bubbleToMessage(bubbles[i], 'assistant', Date.now());
+      putChat({ ...chat, messages: [...chat.messages, msg] });
+      setTyping(chatId, false);
+    }
+  }
+
+  function contextFor(chat: Chat) {
+    const char = useLibrary.getState().cards.find((c) => c.id === chat.characterId);
+    const settings = useSettings.getState();
+    if (!char) return null;
+    const profile = deriveProfile(char);
+    return { char, settings, profile, skin: profile.skin ?? 'spark', persona: personaFromSettings(settings) };
+  }
+
+  return {
+    open: false,
+    tab: 'discover',
+    activeChatId: null,
+    typing: {},
+    busy: {},
+    match: null,
+    profileOf: null,
+    profileEdit: false,
+
+    setOpen: (open) => set({ open }),
+    setTab: (tab) => set({ tab, activeChatId: null }),
+    closeChat: () => set({ activeChatId: null }),
+    dismissMatch: () => set({ match: null }),
+    openProfile: (charId, edit = false) => set({ profileOf: charId, profileEdit: edit }),
+    closeProfile: () => set({ profileOf: null, profileEdit: false }),
+
+    openChat: (chatId) => {
+      set({ activeChatId: chatId, tab: 'chats', match: null });
+      const chat = currentChat(chatId);
+      if (!chat) return;
+      // opening a chat counts as reading it — pins seenAt ahead of the opener we may generate next
+      const last = chat.messages[chat.messages.length - 1];
+      const sparkState = chat.spark ?? { matchedAt: chat.createdAt, follows: 0 };
+      putChat({ ...chat, spark: { ...sparkState, seenAt: Math.max(sparkState.seenAt ?? 0, last?.createdAt ?? 0, Date.now()) } }, { touch: false });
+      if (chat.messages.length === 0 && !get().busy[chatId]) void get().ensureOpener(chatId);
+    },
+
+    swipe: (charId, dir) => {
+      const char = useLibrary.getState().cards.find((c) => c.id === charId);
+      if (!char) return;
+      const st = useSettings.getState();
+      const cfg = st.spark ?? DEFAULT_SPARK;
+      if (cfg.swiped?.[charId]) return;
+      st.update({ spark: { ...cfg, swiped: { ...cfg.swiped, [charId]: dir === 'like' ? 'l' : 'p' } } });
+      if (dir !== 'like') return;
+      let chat = sparkChatForChar(useLibrary.getState().chats, charId);
+      if (!chat) {
+        chat = makeSparkChat(char);
+        putChat(chat);
+      }
+      set({ match: { charId, chatId: chat.id } });
+    },
+
+    ensureOpener: async (chatId) => {
+      if (get().busy[chatId]) return;
+      const chat = currentChat(chatId);
+      if (!chat || chat.messages.length > 0) return;
+      const ctx = contextFor(chat);
+      if (!ctx) return;
+      const ctrl = begin(chatId);
+      try {
+        const bubbles = await generateSpark(
+          ctx.settings,
+          { char: ctx.char, profile: ctx.profile, persona: ctx.persona, skin: ctx.skin, mode: 'opener', chat },
+          ctrl.signal,
+        );
+        await deliver(chatId, bubbles.slice(0, 2), ctrl.signal);
+      } catch (err) {
+        if (!isAbortError(err) && !ctrl.signal.aborted) {
+          // model failed — a fresh match still deserves a hello
+          try {
+            await deliver(chatId, fallbackOpener(ctx.profile, ctx.char.name, sparkHash(ctx.char.id)), ctrl.signal);
+          } catch {
+            /* aborted or unmounted */
+          }
+        }
+      } finally {
+        end(chatId, ctrl);
+      }
+    },
+
+    send: async (chatId, bubbles) => {
+      const chat = currentChat(chatId);
+      if (!chat || bubbles.length === 0) return;
+      const now = Date.now();
+      const userMsgs = bubbles.slice(0, 6).map((b, i) => bubbleToMessage(b, 'user', now + i));
+      const sparkState = chat.spark ?? { matchedAt: chat.createdAt, follows: 0 };
+      const nextChat: Chat = {
+        ...chat,
+        updatedAt: now,
+        messages: [...chat.messages, ...userMsgs],
+        spark: { ...sparkState, follows: 0, seenAt: now },
+      };
+      putChat(nextChat);
+      lastFailAt.delete(chatId);
+      const ctx = contextFor(nextChat);
+      if (!ctx) return;
+      const ctrl = begin(chatId);
+      try {
+        const reply = await generateSpark(
+          ctx.settings,
+          { char: ctx.char, profile: ctx.profile, persona: ctx.persona, skin: ctx.skin, mode: 'chat', chat: nextChat },
+          ctrl.signal,
+        );
+        await deliver(chatId, reply.slice(0, 4), ctrl.signal);
+      } catch (err) {
+        if (!isAbortError(err) && !ctrl.signal.aborted) {
+          useUi.getState().toast(`Spark: ${errorMessage(err)}`, 'error');
+        }
+      } finally {
+        end(chatId, ctrl);
+      }
+    },
+
+    followUp: async (chatId) => {
+      if (get().busy[chatId]) return;
+      const chat = currentChat(chatId);
+      if (!chat || chat.messages.length === 0) return;
+      const last = chat.messages[chat.messages.length - 1];
+      if (last.role !== 'assistant') return;
+      const cfg = useSettings.getState().spark ?? DEFAULT_SPARK;
+      const follows = chat.spark?.follows ?? 0;
+      if (follows >= cfg.maxFollows) return;
+      const ctx = contextFor(chat);
+      if (!ctx) return;
+      const followNumber = follows + 1;
+      const gap = gapText(Date.now() - last.createdAt);
+      const ctrl = begin(chatId);
+      try {
+        const bubbles = await generateSpark(
+          ctx.settings,
+          {
+            char: ctx.char,
+            profile: ctx.profile,
+            persona: ctx.persona,
+            skin: ctx.skin,
+            mode: 'followup',
+            chat,
+            followNumber,
+            maxFollows: cfg.maxFollows,
+            gap,
+          },
+          ctrl.signal,
+        );
+        const cur = currentChat(chatId);
+        if (cur) {
+          const sp = cur.spark ?? { matchedAt: cur.createdAt, follows: 0 };
+          putChat(
+            {
+              ...cur,
+              spark: { ...sp, follows: followNumber, followTimes: [...(sp.followTimes ?? []), Date.now()].slice(-10) },
+            },
+            { touch: false },
+          );
+        }
+        await deliver(chatId, bubbles.slice(0, 2), ctrl.signal);
+      } catch (err) {
+        if (!isAbortError(err) && !ctrl.signal.aborted) {
+          lastFailAt.set(chatId, Date.now());
+          // last-resort canned nudge so the chat stays alive even without a model
+          try {
+            const cur = currentChat(chatId);
+            if (cur && (cur.spark?.follows ?? 0) < cfg.maxFollows) {
+              putChat(
+                {
+                  ...cur,
+                  spark: {
+                    ...(cur.spark ?? { matchedAt: cur.createdAt, follows: 0 }),
+                    follows: followNumber,
+                    followTimes: [...(cur.spark?.followTimes ?? []), Date.now()].slice(-10),
+                  },
+                },
+                { touch: false },
+              );
+              await deliver(chatId, fallbackFollowUp(followNumber), ctrl.signal);
+            }
+          } catch {
+            /* aborted */
+          }
+        }
+      } finally {
+        end(chatId, ctrl);
+      }
+    },
+
+    markSeen: (chatId) => {
+      const chat = currentChat(chatId);
+      if (!chat) return;
+      const last = chat.messages[chat.messages.length - 1];
+      if (!last || last.role !== 'assistant') return;
+      const sp = chat.spark ?? { matchedAt: chat.createdAt, follows: 0 };
+      if ((sp.seenAt ?? 0) >= last.createdAt) return;
+      putChat({ ...chat, spark: { ...sp, seenAt: Date.now() } }, { touch: false });
+    },
+
+    unmatch: (chatId) => {
+      const chat = currentChat(chatId);
+      if (!chat) return;
+      controllers.get(chatId)?.abort();
+      controllers.delete(chatId);
+      active.delete(chatId);
+      useLibrary.setState({ chats: useLibrary.getState().chats.filter((c) => c.id !== chatId), sparkBusy: active.size > 0 });
+      void dbDelete('chats', chatId).catch(() => undefined);
+      const st = useSettings.getState();
+      const cfg = st.spark ?? DEFAULT_SPARK;
+      if (cfg.swiped?.[chat.characterId]) {
+        const swiped = { ...cfg.swiped };
+        delete swiped[chat.characterId];
+        st.update({ spark: { ...cfg, swiped } });
+      }
+      set((s) => ({
+        activeChatId: s.activeChatId === chatId ? null : s.activeChatId,
+        match: s.match?.chatId === chatId ? null : s.match,
+      }));
+    },
+
+    resetDeck: () => {
+      const st = useSettings.getState();
+      const cfg = st.spark ?? DEFAULT_SPARK;
+      st.update({ spark: { ...cfg, swiped: {} } });
+    },
+
+    proactiveTick: () => {
+      const cfg = useSettings.getState().spark ?? DEFAULT_SPARK;
+      if (!cfg.doubleText) return;
+      const st = get();
+      const now = Date.now();
+      const delayMs = Math.max(20, cfg.doubleTextDelay) * 1000;
+      const picks = useLibrary
+        .getState()
+        .chats.filter((c) => c.mode === 'spark' && c.messages.length > 0)
+        .filter((c) => {
+          const last = c.messages[c.messages.length - 1];
+          if (last.role !== 'assistant') return false;
+          if ((c.spark?.follows ?? 0) >= cfg.maxFollows) return false;
+          if (now - last.createdAt < delayMs) return false;
+          if (st.busy[c.id] || st.typing[c.id]) return false;
+          if (now - (lastFailAt.get(c.id) ?? 0) < 5 * 60 * 1000) return false;
+          return true;
+        })
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+        .slice(0, 2);
+      for (const c of picks) void get().followUp(c.id);
+    },
+
+    updateProfile: async (charId, patch) => {
+      const char = useLibrary.getState().cards.find((c) => c.id === charId);
+      if (!char) return;
+      const base = deriveProfile(char);
+      const merged: DatingProfile =
+        normalizeDatingProfile({
+          ...base,
+          ...patch,
+          interests: patch.interests ?? base.interests,
+        }) ?? base;
+      await useLibrary.getState().updateCard(charId, { dating: merged });
+    },
+
+    stopAll: () => {
+      for (const c of controllers.values()) c.abort();
+      controllers.clear();
+      active.clear();
+      useLibrary.setState({ sparkBusy: false });
+      set({ typing: {}, busy: {} });
+    },
+  };
+});

@@ -571,3 +571,34 @@ textarea {
     opacity: 1;
   }
 }
+
+
+/* ---------- Spark dating-app mode ---------- */
+@keyframes spark-dot {
+  0%,
+  60%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.4;
+  }
+  30% {
+    transform: translateY(-4px);
+    opacity: 1;
+  }
+}
+.spark-dot {
+  animation: spark-dot 1.15s infinite ease-in-out;
+}
+@keyframes spark-bar {
+  0%,
+  100% {
+    transform: scaleY(0.35);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+.spark-bar {
+  animation: spark-bar 0.85s infinite ease-in-out;
+  transform-origin: center;
+}

@@ -13,6 +13,7 @@ import { ChatView } from './components/ChatView';
 import { Composer } from './components/Composer';
 import { Lightbox } from './components/Lightbox';
 import { SettingsSheet } from './components/SettingsSheet';
+import { SparkApp } from './components/spark/SparkApp';
 import { Sidebar } from './components/Sidebar';
 import { Welcome } from './components/Welcome';
 
@@ -160,6 +161,7 @@ export default function App() {
       <CharacterSheet />
       <SettingsSheet />
       <ChatsSheet />
+      <SparkApp />
       <Lightbox />
 
       {/* drop overlay */}
