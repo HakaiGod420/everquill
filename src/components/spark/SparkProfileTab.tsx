@@ -21,8 +21,7 @@ export function SparkProfileTab() {
   const update = useSettings((s) => s.update);
   const chats = useLibrary((s) => s.chats);
   const resetDeck = useSpark((s) => s.resetDeck);
-  const setOpen = useSpark((s) => s.setOpen);
-  const stopAll = useSpark((s) => s.stopAll);
+  const closeAll = useSpark((s) => s.closeAll);
   const setTab = useSpark((s) => s.setTab);
   const toast = useUi((s) => s.toast);
 
@@ -349,7 +348,7 @@ export function SparkProfileTab() {
         <section className="rounded-3xl border border-white/[0.07] bg-white/[0.03] p-4">
           <h3 className="font-display text-base font-semibold text-white">How Spark works</h3>
           <ul className="mt-2 space-y-1.5 text-[11.5px] leading-relaxed text-zinc-400">
-            <li>• Every character card becomes a dating profile — age, bio and interests are guessed from the card, and you can edit any of it via the card’s profile.</li>
+            <li>• Every character card becomes a dating profile — basics are guessed from the card so the deck works right away; the first time you match, the AI reads the whole card and writes the full profile (a longer, richer bio) for that match, keeping private facts hidden for the character to reveal slowly. You can edit everything via the card’s ⓘ → Edit.</li>
             <li>• It’s a multiverse app: a modern card gets Spark, a medieval one gets the Looking Glass, a space-age one gets NovaLink. Same mechanic, different flavour.</li>
             <li>• Chat is plain texting — short bubbles, emojis, imagined photos and voice notes. No narration, no asterisks, no actions.</li>
             <li>• Your normal roleplay chats are untouched: Spark conversations live in their own list.</li>
@@ -358,10 +357,7 @@ export function SparkProfileTab() {
 
         <button
           type="button"
-          onClick={() => {
-            stopAll();
-            setOpen(false);
-          }}
+          onClick={() => closeAll()}
           className="tap-highlight h-11 w-full rounded-2xl border border-white/10 bg-white/[0.03] text-sm font-medium text-zinc-300 hover:bg-white/[0.07]"
         >
           Back to Everquill

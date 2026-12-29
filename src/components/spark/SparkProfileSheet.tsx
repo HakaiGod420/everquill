@@ -26,6 +26,7 @@ export function SparkProfileSheet() {
   const [bio, setBio] = useState('');
   const [interests, setInterests] = useState('');
   const [lookingFor, setLookingFor] = useState('');
+  const [hiddenFacts, setHiddenFacts] = useState('');
   const [skin, setSkin] = useState<SparkSkin>('spark');
   const [seeded, setSeeded] = useState<string | null>(null);
   const [aiIdea, setAiIdea] = useState('');
@@ -46,6 +47,7 @@ export function SparkProfileSheet() {
     setBio(profile.bio);
     setInterests(profile.interests.join(', '));
     setLookingFor(profile.lookingFor);
+    setHiddenFacts(profile.hidden ?? '');
     setSkin(activeSkin);
   }
   if (!edit && seeded !== null) setSeeded(null);
@@ -70,6 +72,7 @@ export function SparkProfileSheet() {
       if (draft.bio) setBio(draft.bio);
       if (draft.interests.length > 0) setInterests(draft.interests.join(', '));
       if (draft.lookingFor) setLookingFor(draft.lookingFor);
+      if (draft.hidden) setHiddenFacts(draft.hidden);
     } catch (err) {
       setAiErr(errorMessage(err));
     } finally {
@@ -90,6 +93,7 @@ export function SparkProfileSheet() {
         .filter(Boolean)
         .slice(0, 8),
       lookingFor: lookingFor.trim().slice(0, 120),
+      hidden: hiddenFacts.trim().slice(0, 800) || undefined,
       skin,
     });
     closeProfile();
@@ -183,6 +187,22 @@ export function SparkProfileSheet() {
             <label className="block">
               <span className="mb-1 block text-[10.5px] font-medium tracking-wide text-zinc-500 uppercase">Looking for</span>
               <input value={lookingFor} onChange={(e) => setLookingFor(e.target.value)} aria-label="Dating profile looking for" className={inputCls} />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-[10.5px] font-medium tracking-wide text-zinc-500 uppercase">
+                Hidden facts — not shown on their profile
+              </span>
+              <textarea
+                value={hiddenFacts}
+                onChange={(e) => setHiddenFacts(e.target.value)}
+                rows={3}
+                placeholder="Secrets, backstory, true nature… the AI keeps these in mind but the character only lets them out slowly, as trust grows."
+                aria-label="Dating profile hidden facts"
+                className={textareaCls}
+              />
+              <span className="mt-1 block text-[10.5px] leading-relaxed text-zinc-500">
+                Private: never displayed publicly. The chat prompt uses it so the character has depth and reveals things at their own pace.
+              </span>
             </label>
             <div>
               <span className="mb-1.5 block text-[10.5px] font-medium tracking-wide text-zinc-500 uppercase">Which app do they see?</span>

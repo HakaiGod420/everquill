@@ -79,7 +79,7 @@ Read the recent SMS conversation (both sides) and the current status, then judge
 - redFlags: things {{user}} said or did that bothered {{char}} (short phrases, cumulative — keep old ones unless clearly resolved; [] when none).
 - notes: ONE short sentence, from {{char}}'s side, what {{char}} secretly thinks about {{user}} right now (specific to the conversation, honest, never flattering for nothing).
 
-Never reward dull or rude messages with jumps; slow-burn honesty raises trust, charm and humour raise interest. Respond with ONLY valid JSON, no fences: {"interest":62,"trust":48,"mood":"amused","redFlags":[],"notes":"…"}`;
+Ignore {{user}}'s typos, spelling, autocorrect failures and bad grammar — judge what they meant, never penalise messy texts. Never reward dull or rude messages with jumps; slow-burn honesty raises trust, charm and humour raise interest. Respond with ONLY valid JSON, no fences: {"interest":62,"trust":48,"mood":"amused","redFlags":[],"notes":"…"}`;
 
 export const DEFAULT_SPARK: SparkConfig = {
   age: null,
@@ -213,6 +213,7 @@ export function normalizeDatingProfile(raw: unknown): DatingProfile | undefined 
   const ageNum = Number(o.age);
   const age = Number.isFinite(ageNum) && ageNum >= 18 && ageNum <= 5000 ? Math.round(ageNum) : null;
   const skin = o.skin === 'spark' || o.skin === 'mirror' || o.skin === 'holo' ? o.skin : undefined;
+  const hidden = typeof o.hidden === 'string' ? o.hidden.trim().slice(0, 800) : '';
   const out: DatingProfile = {
     age,
     tagline: typeof o.tagline === 'string' ? o.tagline.trim().slice(0, 60) : '',
@@ -220,8 +221,9 @@ export function normalizeDatingProfile(raw: unknown): DatingProfile | undefined 
     interests: parseInterestList(o.interests),
     lookingFor: typeof o.lookingFor === 'string' ? o.lookingFor.trim().slice(0, 120) : '',
     ...(skin ? { skin } : {}),
+    ...(hidden ? { hidden } : {}),
   };
-  const hasAny = out.age !== null || out.tagline || out.bio || out.interests.length > 0 || out.lookingFor || out.skin;
+  const hasAny = out.age !== null || out.tagline || out.bio || out.interests.length > 0 || out.lookingFor || out.skin || out.hidden;
   return hasAny ? out : undefined;
 }
 
@@ -314,6 +316,7 @@ export function deriveProfile(
     interests: d.interests && d.interests.length > 0 ? d.interests.slice(0, 8) : auto.interests,
     lookingFor: (d.lookingFor || '').trim() || auto.lookingFor,
     skin: d.skin ?? auto.skin,
+    ...(d.hidden && d.hidden.trim() ? { hidden: d.hidden.trim() } : {}),
   };
 }
 
@@ -979,6 +982,12 @@ export function buildSparkMessages(input: SparkPromptInput): PromptMessage[] {
     '- You may be from a kingdom, a starship, a modern city, another era — let your world colour your words naturally (what you eat, what your room looks like, what you carry), never as an info-dump. If our worlds differ, that is part of the fun: tease about it, be curious.',
   );
   if (input.status) sys.push('', sparkStatusBlock(input.status, charName, userName));
+  if (profile.hidden && profile.hidden.trim()) {
+    sys.push(
+      '',
+      `HIDDEN FROM YOUR PROFILE — these facts from your card are true and are NOT shown on the app. Keep them to yourself at first; let them come out gradually as trust grows (never dump them all at once, never hint that you have a "hidden" list): ${clip(profile.hidden, 900)}`,
+    );
+  }
   sys.push(
     '',
     'HOW YOU TEXT (strict — this is a texting app, NOT roleplay):',
@@ -987,6 +996,7 @@ export function buildSparkMessages(input: SparkPromptInput): PromptMessage[] {
     `- Short and real: 1–6 bubbles per turn, each under ~220 characters — but ALWAYS follow THIS TURN'S TEXTING STYLE below: some turns are one short bubble, one emoji, a 4–6 bubble burst, or one longer paragraph. Lowercase and casual is good; use contractions, your own rhythm, the odd typo.`,
     '- Sound like a real person on a dating app: playful, curious, specific, a little teasing. Match their energy and message length. Emojis now and then (not every bubble). Ask something back sometimes — never interview them, never be needy, never repeat yourself.',
     '- You can send pretend media instead of or beside text: a photo bubble {"photo":{"of":"what the picture shows","caption":"short caption"}} or a voice note {"voice":{"text":"what you say out loud","sec":6}} (sec 3–20). Use them now and then, roughly once every 2–4 turns, when it fits: a selfie, what you are doing right now, a view, a pet, a drink, your outfit, a sketch through the glass. Describe the picture concretely and in-world — it is shown as a cute imagined snapshot.',
+    `- Typos, bad grammar, odd punctuation or autocorrect fails from ${userName} are background noise: never mention, correct or joke about spelling, and reply to what they clearly meant. If a typo makes a sentence genuinely ambiguous, take the fun reading and roll with it.`,
     `- Never speak for ${userName}, never write their replies, never mention being an AI, a model, a prompt or a character card. Never break the spell.`,
     '- If they flirt or get bold, flirt back and match them — stay true to your personality and your card’s limits. Keep it fun; let real chemistry build rather than rushing.',
     '',
@@ -1087,12 +1097,13 @@ Write the profile the person would actually put up: human, specific, a little ch
 
 Rules:
 - headline: max 6 words, playful or intriguing, tied to who they are (job, nature, a quirk). No clichés like "living my best life".
-- bio: 1–3 sentences, max 220 characters, first person (implied), concrete details from their world, a hook that makes someone want to message. No narration ("She is a..."), no lists, no hashtags, no "looking for my partner in crime".
+- bio: 2–5 sentences, up to ~520 characters (it can be long and rich), first person (implied), concrete details from their world, a hook that makes someone want to message. No narration ("She is a..."), no lists, no hashtags, no "looking for my partner in crime".
 - interests: 4–6 short items (1–3 words each), concrete and in-world, not generic ("travel", "food").
 - lookingFor: 2–8 words, e.g. "someone who keeps up".
 - age: integer 18–99 only if the card states it or it is obvious; fantasy ages (300-year-old witch) are fine; otherwise estimate plausibly (21–38).
+- hidden: 1–3 sentences of PRIVATE facts taken from the card that are NOT shown on the dating profile — backstory, true nature, secrets, fears, things they would only admit later. A real dating profile hides part of who a person is; keep the public profile feeling like a real, appealing profile while hidden preserves the rest so the character stays deep and unique. Do not repeat hidden facts in the bio or headline (a faint hint is fine).
 - At most one emoji in the whole profile. Never mention being a character, an AI or a roleplay card. Never contradict the card.
-- Respond with ONLY valid JSON, no fences, no commentary: {"age":27,"tagline":"…","bio":"…","interests":["…","…"],"lookingFor":"…"}`;
+- Respond with ONLY valid JSON, no fences, no commentary: {"age":27,"tagline":"…","bio":"…","interests":["…","…"],"lookingFor":"…","hidden":"…"}`;
 
 export interface SparkProfilePromptInput {
   charName: string;
@@ -1105,6 +1116,11 @@ export interface SparkProfilePromptInput {
   /** Optional hint from the user (tone, things to mention). */
   idea?: string;
   userName?: string;
+  /** Extra card material used when auto-writing a full dating profile from a card. */
+  firstMes?: string;
+  mesExample?: string;
+  systemPrompt?: string;
+  lorebook?: string;
 }
 
 export function buildSparkProfileMessages(input: SparkProfilePromptInput): PromptMessage[] {
@@ -1118,6 +1134,10 @@ export function buildSparkProfileMessages(input: SparkProfilePromptInput): Promp
       `Personality: ${clip(input.personality, 500) || '—'}`,
       `World / scenario: ${clip(input.scenario, 400) || '—'}`,
       `Tags: ${(input.tags ?? []).slice(0, 12).join(', ') || '—'}`,
+      input.firstMes ? `Their opening message on the card (tone reference only): ${clip(input.firstMes, 400)}` : '',
+      input.mesExample ? `Example dialogue (tone reference only): ${clip(input.mesExample, 500)}` : '',
+      input.systemPrompt ? `Card author instructions (how to play them): ${clip(input.systemPrompt, 500)}` : '',
+      input.lorebook ? `Lore / world notes from the card: ${clip(input.lorebook, 800)}` : '',
     );
   } else {
     const who = (input.userName || '').trim() || 'the user';
@@ -1133,7 +1153,7 @@ export function buildSparkProfileMessages(input: SparkProfilePromptInput): Promp
       : `Write ${input.userName ? `${input.userName}'s` : 'my'} dating profile now as JSON.`,
   ].join('\n');
   return [
-    { role: 'system', content: sys.join('\n') },
+    { role: 'system', content: sys.filter((l) => l !== '').join('\n') },
     { role: 'user', content: user },
   ];
 }
@@ -1144,6 +1164,8 @@ export interface SparkProfileDraft {
   bio: string;
   interests: string[];
   lookingFor: string;
+  /** Private facts for the card only — never shown on the public dating profile. */
+  hidden: string;
 }
 
 /** Profile text cleanup: markdown markers removed but the words kept (unlike cleanSms, *emphasis* stays). */
@@ -1166,13 +1188,14 @@ export function parseSparkProfileDraft(raw: string): SparkProfileDraft {
   const age = Number.isFinite(ageNum) && ageNum >= 18 && ageNum <= 5000 ? Math.round(ageNum) : null;
   const tagline = cleanProfileText(String(o.tagline ?? o.headline ?? o.title ?? '')).slice(0, 60);
   const bioRaw = cleanProfileText(String(o.bio ?? o.about ?? o.aboutMe ?? ''));
-  const bio = bioRaw.length > 300 ? bioRaw.slice(0, 299).trimEnd() + '…' : bioRaw;
+  const bio = bioRaw.length > 600 ? bioRaw.slice(0, 599).trimEnd() + '…' : bioRaw;
   const interests = parseInterestList(o.interests ?? o.tags).slice(0, 6);
   const lookingFor = cleanProfileText(String(o.lookingFor ?? o.looking_for ?? o.seeking ?? '')).slice(0, 120);
+  const hidden = cleanProfileText(String(o.hidden ?? o.secret ?? o.secrets ?? o.private ?? o.privateNotes ?? '')).slice(0, 600);
   if (!tagline && !bio && interests.length === 0) {
     throw new Error('The model sent an empty profile. Try again, or fill the fields in by hand.');
   }
-  return { age, tagline, bio, interests, lookingFor };
+  return { age, tagline, bio, interests, lookingFor, hidden };
 }
 
 /** One non-streaming request that drafts a dating profile from a card (or from the user's persona). */

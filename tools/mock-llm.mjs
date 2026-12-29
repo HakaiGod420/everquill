@@ -131,6 +131,7 @@ function buildSparkProfileReply(system, userText) {
       bio: `Chronic overthinker with a soft spot for long roads and stranger’s stories${flavoured}. I remember what you said three conversations ago — fair warning.`,
       interests: ['old maps', 'night trains', 'bad coffee', 'rainy windows'],
       lookingFor: 'someone with a good story',
+      hidden: 'Has been lonely for a while and is pretending to be more casual than they feel. Keeps every ticket stub in a tin under the bed.',
     });
   }
   return JSON.stringify({
@@ -139,6 +140,7 @@ function buildSparkProfileReply(system, userText) {
     bio: `Sworn to a dead queen, excellent at brooding, better at keeping watch${flavoured}. Ask me about the scar — it's a boring story but I tell it well.`,
     interests: ['swordplay', 'old books', 'rainy taverns', 'stargazing', 'horses'],
     lookingFor: 'someone who can keep up',
+    hidden: 'Quietly looking for a way out of his oath — and there is a crown in his saddlebag that he tells no one about.',
   });
 }
 
@@ -296,6 +298,7 @@ const server = createServer(async (req, res) => {
           lengthRule: (fullSystem.match(/at most \d+ words/) ?? [null])[0],
           burst: (fullSystem.match(/BURST STYLE: (\w+)/) ?? [null])[1],
           hasStatus: /\[Hidden status/.test(fullSystem),
+          profileHidden: /HIDDEN FROM YOUR PROFILE/.test(fullSystem),
           messageCount: body.messages?.length ?? 0,
           roles: (body.messages ?? []).map((m) => m.role[0]).join(''),
           system: (body.messages ?? []).find((m) => m.role === 'system')?.content?.slice(0, 300) ?? '',

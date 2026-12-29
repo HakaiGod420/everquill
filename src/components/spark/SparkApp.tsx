@@ -22,8 +22,8 @@ export function SparkApp() {
   const activeChatId = useSpark((s) => s.activeChatId);
   const match = useSpark((s) => s.match);
   const profileOf = useSpark((s) => s.profileOf);
-  const setOpen = useSpark((s) => s.setOpen);
-  const stopAll = useSpark((s) => s.stopAll);
+  const closeAll = useSpark((s) => s.closeAll);
+  const closeProfile = useSpark((s) => s.closeProfile);
 
   // Characters may double-text while the app stays open (and catch up when you come back).
   useEffect(() => {
@@ -35,6 +35,21 @@ export function SparkApp() {
       clearInterval(iv);
     };
   }, [open]);
+
+  // Esc closes the top-most Spark layer (profile sheet first), exactly like a modal — then returns to Everquill.
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (useSpark.getState().profileOf) {
+        useSpark.getState().closeProfile();
+        return;
+      }
+      useSpark.getState().closeAll();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, closeProfile]);
 
   if (!open) return null;
   return (
@@ -71,10 +86,7 @@ export function SparkApp() {
           type="button"
           aria-label="Leave Spark and go back to Everquill"
           title="Back to Everquill"
-          onClick={() => {
-            stopAll();
-            setOpen(false);
-          }}
+          onClick={() => closeAll()}
           className="absolute top-2 right-2 z-50 grid h-9 w-9 place-items-center rounded-full border border-white/10 bg-black/45 text-zinc-300 backdrop-blur transition hover:bg-black/70 hover:text-white"
         >
           <X size={17} />

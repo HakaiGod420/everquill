@@ -18,8 +18,7 @@ export function SparkDiscover() {
   const swipe = useSpark((s) => s.swipe);
   const resetDeck = useSpark((s) => s.resetDeck);
   const openProfile = useSpark((s) => s.openProfile);
-  const setOpen = useSpark((s) => s.setOpen);
-  const stopAll = useSpark((s) => s.stopAll);
+  const closeAll = useSpark((s) => s.closeAll);
   const toast = useUi((s) => s.toast);
 
   const deck = useMemo(() => sparkDeck(cards, swiped), [cards, swiped]);
@@ -76,10 +75,7 @@ export function SparkDiscover() {
           )}
           <button
             type="button"
-            onClick={() => {
-              stopAll();
-              setOpen(false);
-            }}
+            onClick={() => closeAll()}
             className="tap-highlight h-10 rounded-2xl border border-white/10 bg-white/[0.03] text-[13px] font-medium text-zinc-300 hover:bg-white/[0.07]"
           >
             Back to library

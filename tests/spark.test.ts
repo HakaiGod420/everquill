@@ -526,9 +526,16 @@ describe('spark — AI dating-profile writer', () => {
     expect(d.age).toBe(27);
     expect(d.tagline).toBe('knight (recovering)');
     expect(d.bio.startsWith('Sworn to a dead queen. Excellent at brooding')).toBe(true);
-    expect(d.bio.length).toBeLessThanOrEqual(300);
+    expect(d.bio.length).toBeGreaterThan(300); // bios can be long now
+    expect(d.bio.length).toBeLessThanOrEqual(600);
     expect(d.interests).toEqual(['swordplay', 'books', 'ale', 'horses', 'rain', 'gardens']);
     expect(d.lookingFor).toBe('someone who keeps up');
+    expect(d.hidden).toBe('');
+    const withHidden = parseSparkProfileDraft('{"bio":"hi","hidden":"**Secret**: haunted by the war."}');
+    expect(withHidden.hidden).toBe('Secret: haunted by the war.');
+    const huge = parseSparkProfileDraft(JSON.stringify({ bio: 'bio '.repeat(200), hidden: 'h '.repeat(500) }));
+    expect(huge.bio.length).toBeLessThanOrEqual(600);
+    expect(huge.hidden.length).toBeLessThanOrEqual(600);
     const young = parseSparkProfileDraft('{"age":15,"bio":"hi"}');
     expect(young.age).toBeNull();
     expect(young.tagline).toBe('');
@@ -564,7 +571,7 @@ describe('spark — AI dating-profile writer', () => {
       expect(seen).toMatchObject({ stream: false, model: 'writer-model' });
       expect(seen!.system.startsWith('[Spark profile writer')).toBe(true);
       expect(seen!.lastUser).toContain('mention the dragon');
-      expect(d).toEqual({ age: 31, tagline: 'knight (recovering)', bio: 'b', interests: ['a', 'b'], lookingFor: 'c' });
+      expect(d).toEqual({ age: 31, tagline: 'knight (recovering)', bio: 'b', interests: ['a', 'b'], lookingFor: 'c', hidden: '' });
     } finally {
       globalThis.fetch = orig;
     }
@@ -782,5 +789,87 @@ describe('spark — hidden match status', () => {
     } finally {
       globalThis.fetch = orig;
     }
+  });
+});
+
+
+describe('spark — auto AI profile at match, hidden facts & typo tolerance', () => {
+  it('keeps hidden facts on the stored profile but never on the public sheet text', () => {
+    const normalized = normalizeDatingProfile({ age: 31, bio: 'public bio', hidden: '  secret past  ' });
+    expect(normalized).toMatchObject({ bio: 'public bio', hidden: 'secret past' });
+    expect(normalizeDatingProfile({ hidden: 'only a secret' })).toMatchObject({ hidden: 'only a secret' });
+    const c = card({
+      name: 'Ser Aldric',
+      dating: { age: 31, tagline: 'knight', bio: 'public bio', interests: ['swords'], lookingFor: 'someone', skin: 'mirror', hidden: 'secret past' },
+    });
+    const p = deriveProfile(c);
+    expect(p.bio).toBe('public bio');
+    expect(p.hidden).toBe('secret past');
+    const card2 = normalizeCard({ name: 'X', dating: { bio: 'b', hidden: 'h' } });
+    expect(card2.dating?.hidden).toBe('h');
+  });
+
+  it('profile-writer prompt covers full card material, long bios and hidden facts', () => {
+    const msgs = buildSparkProfileMessages({
+      ...{
+        charName: 'Mirelle',
+        description: 'A knight of the pale kingdom who hates oaths.',
+        personality: 'dry and proud',
+        scenario: 'A medieval kingdom in autumn.',
+        tags: ['knight', 'kingdom'],
+        skin: 'mirror' as const,
+        mode: 'card' as const,
+      },
+      firstMes: '*She looks up from the fire.* “You are late.”',
+      mesExample: '<START>\n{{user}}: hi\n{{char}}: *snorts*',
+      systemPrompt: 'Stay stern and dry.',
+      lorebook: 'Oath: bound to the dead queen.',
+    });
+    const sys = msgs[0].content;
+    expect(sys).toContain('"hidden"');
+    expect(sys).toContain('up to ~520 characters');
+    expect(sys).toContain('NOT shown on the dating profile');
+    expect(sys).toContain('Their opening message on the card');
+    expect(sys).toContain('You are late.');
+    expect(sys).toContain('Example dialogue');
+    expect(sys).toContain('Stay stern and dry.');
+    expect(sys).toContain('Lore / world notes');
+    expect(sys).toContain('Oath: bound to the dead queen.');
+    // blank optional fields don't leave piles of empty lines in the system prompt
+    expect(sys).not.toContain('\n\n\n');
+    const bare = buildSparkProfileMessages({
+      charName: 'Mirelle',
+      description: 'd',
+      personality: 'p',
+      scenario: 's',
+      tags: ['knight'],
+      skin: 'mirror',
+      mode: 'card',
+    });
+    expect(bare[0].content).not.toContain('Their opening message on the card');
+  });
+
+  it('Spark chat prompt gets hidden facts and tells the model to ignore typos / bad grammar', () => {
+    const c = card({ name: 'Ser Aldric' });
+    const p: DatingProfile = {
+      age: 31,
+      tagline: 'knight',
+      bio: 'public bio',
+      interests: ['swords'],
+      lookingFor: 'someone',
+      skin: 'mirror',
+      hidden: 'Quietly plotting to leave the order; keeps a crown in his saddlebag.',
+    };
+    const msgs = buildSparkMessages({ char: c, profile: p, persona, skin: 'mirror', mode: 'chat', history: [{ role: 'user', content: 'hi' }] });
+    const sys = msgs[0].content;
+    expect(sys).toContain('HIDDEN FROM YOUR PROFILE');
+    expect(sys).toContain('keeps a crown in his saddlebag');
+    expect(sys).toContain('let them come out gradually as trust grows');
+    expect(sys).toContain('Typos, bad grammar, odd punctuation');
+    expect(sys).toContain('never mention, correct or joke about spelling');
+    expect(sys).toContain('reply to what they clearly meant');
+    const noHidden = buildSparkMessages({ char: c, profile: { ...p, hidden: undefined }, persona, skin: 'mirror', mode: 'chat', history: [] });
+    expect(noHidden[0].content).not.toContain('HIDDEN FROM YOUR PROFILE');
+    expect(DEFAULT_SPARK_STATUS_PROMPT).toContain('typos, spelling, autocorrect failures and bad grammar');
   });
 });

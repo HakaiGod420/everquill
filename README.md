@@ -495,6 +495,16 @@ cards changes.
   Spark → Profile has the same **Write my bio with AI** helper (built from your persona description). Swipe the card
   (drag it) or tap ✕ pass / ⭐ super-like /
   ♥ like. Like → match celebration ("It's a match!" / "The glass warms" / "Link established").
+- **AI profile at first match.** When you match someone for the first time, the AI reads the **whole card** — description,
+  personality, scenario, tags, opening message, example dialogue, author instructions and lorebook notes — and writes a
+  proper dating profile (a longer, richer 2–5 sentence bio is fine) saved on the card. Facts that shouldn't be public
+  are kept in a private **Hidden facts** field: they never appear on the profile, but the chat prompt gets them so the
+  character has real depth and lets things slip out slowly as trust grows. You can read/edit them in the card's ⓘ →
+  Edit; if you already saved your own profile it is never overwritten, and if the model is unavailable the derived
+  basics are used.
+- **Typos don't matter.** The chat prompt tells the character to ignore your spelling, grammar and autocorrect fails —
+  never correct or joke about them, just answer what you clearly meant (the hidden status tracker judges intent the
+  same way).
 - **Multiverse skins.** One mechanic, three flavours picked per card: **Spark** (modern phone app),
   **Looking Glass** (medieval/fantasy — a magic mirror, distances in days' ride and "years apart"), **NovaLink**
   (far-future — "jumps away"). The header, match screen, bubble gradient and copy follow the top card's skin.
@@ -534,6 +544,9 @@ cards changes.
   full profile (full bio, every interest, looking-for, distance) on the right; an open chat becomes a two-pane
   messenger with the matches list + brand column (and the tab bar) beside the conversation. Phones keep the
   single-column app with the back button.
+- **Closing Spark.** The ✕ (or Esc) fully closes Spark — it stops any running reply/status work, closes sheets and
+  the open chat, and resets to the Discover tab, so the next open starts clean and you're right back in normal
+  Everquill. Esc closes a profile sheet first, then Spark itself.
 - **Your profile.** Spark → Profile edits your own age, city, bio and interests (`settings.spark`, synced with
   settings); name and picture come from Settings → Persona. Chat list shows unread badges, "typing…" and previews
   like `📷 caption`, `🎤 Voice note · 0:07`; unmatch from the chat header (the profile returns to the deck).
@@ -609,7 +622,7 @@ src/
   components/       Sidebar, ChatHeader, ChatView, MessageItem, Composer, Welcome, Lightbox,
                     ConnectionTab (connections + task routing),
                     CharacterSheet, ChatsSheet, SettingsSheet, PromptEditor, ExtensionsTab, ui primitives
-tests/              vitest suites (cards, macros, prompt/worldinfo, chat, backup, llm, summarize, settings, empty-reply, presets, formatfix, greeting, sync, stats, dialogue) — 327 tests
+tests/              vitest suites (cards, macros, prompt/worldinfo, chat, backup, llm, summarize, settings, empty-reply, presets, formatfix, greeting, sync, stats, dialogue) — 330 tests
 tools/              build-samples.mjs, mock-llm.mjs, peek.mjs, pack-termux.py
 docs/screenshots/   README screenshots (demo data only)
 .github/workflows/  CI: typecheck, tests, build, server smoke test
@@ -623,7 +636,7 @@ termux-install.sh   Termux bootstrap
 
 ```bash
 npm run dev            # Vite dev server on http://127.0.0.1:5183
-npm test               # vitest (node) — 327 tests
+npm test               # vitest (node) — 330 tests
 npm run samples        # rebuild the two original starter cards + samples/index.json
 npm run build          # tsc --noEmit + vite build → dist/
 node tools/mock-llm.mjs  # OpenAI-compatible streaming mock on :8123 (logs to tools/mock-requests.jsonl)

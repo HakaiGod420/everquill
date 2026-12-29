@@ -10,6 +10,7 @@ import {
   fallbackStatusUpdate,
   gapText,
   generateSpark,
+  generateSparkProfile,
   generateSparkStatus,
   makeSparkChat,
   normalizeDatingProfile,
@@ -28,6 +29,7 @@ const controllers = new Map<string, AbortController>();
 const active = new Set<string>();
 const lastFailAt = new Map<string, number>();
 const statusRunning = new Set<string>();
+const profileJobs = new Map<string, Promise<void>>();
 
 const sleep = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
@@ -71,6 +73,8 @@ interface SparkStore {
   profileEdit: boolean;
 
   setOpen: (open: boolean) => void;
+  /** Fully closes Spark: stops work, closes sheets/chats and resets to the Discover tab. */
+  closeAll: () => void;
   setTab: (tab: 'discover' | 'chats' | 'profile') => void;
   openChat: (chatId: string) => void;
   closeChat: () => void;
@@ -88,6 +92,8 @@ interface SparkStore {
   resetDeck: () => void;
   proactiveTick: () => void;
   updateProfile: (charId: string, patch: Partial<DatingProfile>) => Promise<void>;
+  /** Auto-writes a full AI dating profile (public + hidden facts) for a card the first time it is matched. */
+  ensureProfile: (charId: string) => Promise<void>;
   stopAll: () => void;
 }
 
@@ -158,6 +164,10 @@ export const useSpark = create<SparkStore>()((set, get) => {
     profileEdit: false,
 
     setOpen: (open) => set({ open }),
+    closeAll: () => {
+      get().stopAll();
+      set({ open: false, tab: 'discover', activeChatId: null, match: null, profileOf: null, profileEdit: false });
+    },
     setTab: (tab) => set({ tab, activeChatId: null }),
     closeChat: () => set({ activeChatId: null }),
     dismissMatch: () => set({ match: null }),
@@ -189,27 +199,35 @@ export const useSpark = create<SparkStore>()((set, get) => {
         putChat(chat);
       }
       set({ match: { charId, chatId: chat.id } });
+      // kick off the full AI dating profile right away — it is ready by the time they open the chat
+      void get().ensureProfile(charId);
     },
 
     ensureOpener: async (chatId) => {
       if (get().busy[chatId]) return;
       const chat = currentChat(chatId);
       if (!chat || chat.messages.length > 0) return;
-      const ctx = contextFor(chat);
-      if (!ctx) return;
       const ctrl = begin(chatId);
+      let fallbackCtx: ReturnType<typeof contextFor> = contextFor(chat);
       try {
+        // first contact: format the whole card into a full dating profile (public fields + hidden facts)
+        await get().ensureProfile(chat.characterId);
+        const fresh = currentChat(chatId);
+        if (!fresh) return;
+        const ctx = contextFor(fresh);
+        if (!ctx) return;
+        fallbackCtx = ctx;
         const bubbles = await generateSpark(
           ctx.settings,
-          { char: ctx.char, profile: ctx.profile, persona: ctx.persona, skin: ctx.skin, mode: 'opener', chat },
+          { char: ctx.char, profile: ctx.profile, persona: ctx.persona, skin: ctx.skin, mode: 'opener', chat: fresh },
           ctrl.signal,
         );
         await deliver(chatId, bubbles.slice(0, 2), ctrl.signal);
       } catch (err) {
-        if (!isAbortError(err) && !ctrl.signal.aborted) {
+        if (!isAbortError(err) && !ctrl.signal.aborted && fallbackCtx) {
           // model failed — a fresh match still deserves a hello
           try {
-            await deliver(chatId, fallbackOpener(ctx.profile, ctx.char.name, sparkHash(ctx.char.id)), ctrl.signal);
+            await deliver(chatId, fallbackOpener(fallbackCtx.profile, fallbackCtx.char.name, sparkHash(fallbackCtx.char.id)), ctrl.signal);
           } catch {
             /* aborted or unmounted */
           }
@@ -440,6 +458,53 @@ export const useSpark = create<SparkStore>()((set, get) => {
           interests: patch.interests ?? base.interests,
         }) ?? base;
       await useLibrary.getState().updateCard(charId, { dating: merged });
+    },
+
+    ensureProfile: async (charId) => {
+      const existing = profileJobs.get(charId);
+      if (existing) return existing;
+      const job = (async () => {
+        const char0 = useLibrary.getState().cards.find((c) => c.id === charId);
+        if (!char0 || char0.dating) return; // already AI-written or edited by hand
+        const settings = useSettings.getState();
+        const derived = deriveProfile(char0);
+        const lore = (char0.lorebook?.entries ?? [])
+          .filter((e) => e.enabled && e.content.trim())
+          .slice(0, 10)
+          .map((e) => `${e.name}: ${e.content.replace(/\s+/g, ' ').slice(0, 220)}`)
+          .join('\n');
+        try {
+          const draft = await generateSparkProfile(settings, {
+            charName: char0.name,
+            description: char0.description,
+            personality: char0.personality,
+            scenario: char0.scenario,
+            tags: char0.tags,
+            skin: derived.skin ?? 'spark',
+            mode: 'card',
+            firstMes: char0.firstMes,
+            mesExample: char0.mesExample,
+            systemPrompt: char0.systemPrompt,
+            lorebook: lore || undefined,
+          });
+          const cur = useLibrary.getState().cards.find((c) => c.id === charId);
+          if (!cur || cur.dating) return; // user saved their own edit meanwhile — keep it
+          const merged: DatingProfile = {
+            age: draft.age ?? derived.age,
+            tagline: draft.tagline || derived.tagline,
+            bio: draft.bio || derived.bio,
+            interests: draft.interests.length > 0 ? draft.interests : derived.interests,
+            lookingFor: draft.lookingFor || derived.lookingFor,
+            skin: derived.skin ?? 'spark',
+            ...(draft.hidden ? { hidden: draft.hidden } : {}),
+          };
+          await useLibrary.getState().updateCard(charId, { dating: merged });
+        } catch {
+          /* keep the derived profile when the model or route is unavailable */
+        }
+      })().finally(() => profileJobs.delete(charId));
+      profileJobs.set(charId, job);
+      return job;
     },
 
     stopAll: () => {

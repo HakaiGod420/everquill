@@ -297,6 +297,8 @@ export interface DatingProfile {
   lookingFor: string;
   /** Override the auto-detected app skin. */
   skin?: SparkSkin;
+  /** Private facts from the card that are NOT shown on the dating profile — kept for the character to reveal slowly. */
+  hidden?: string;
 }
 
 /** One output bubble of a Spark reply (text, pretend photo, or voice note). */
