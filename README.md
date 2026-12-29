@@ -489,10 +489,20 @@ same characters, chats and settings:
   and changes from other devices are pulled on focus and every ~6 s (`/api/meta` → only changed collections are
   fetched). Last write wins per collection; **Data → Send this device's data to the server** overwrites the
   server copy on purpose, **Sync now** pulls immediately.
-- Endpoints (same-origin, no auth — LAN-only like SillyTavern): `GET /api/health`, `GET /api/meta`,
+- Endpoints (same-origin, LAN-only like SillyTavern): `GET /api/health`, `GET /api/meta`,
   `GET /api/data[/settings|cards|chats]`, `PUT /api/data/settings|cards|chats`; data dir overridable with
   `EVERQUILL_DATA`. No server API is needed for chat requests — those still go straight from the browser to your
   provider.
+- **Security notes (server):** the API is unauthenticated by default, so anyone who can reach the address on
+  your network can read/write the library — including the API keys in `data/settings.json`. For a shared or
+  untrusted network set **`EVERQUILL_TOKEN=<password>`** before starting the server: then `/api/*` needs an
+  `eq_token` cookie (set once per device by opening `http://<host>:<port>/?token=<password>`) or the header
+  `x-everquill-token: <password>`. The server also rejects requests whose `Host` header is not an IP literal,
+  localhost, a single-label LAN name or a `*.local/.lan/.home/.internal/.ts.net` name (DNS-rebinding guard;
+  allow extra names such as a tunnel domain with `EVERQUILL_ALLOWED_HOSTS=a.example.com,b.example.com` or `*`).
+  Every response carries a strict CSP, `X-Frame-Options: DENY`, `nosniff`, `no-referrer` and a Permissions-Policy;
+  chat markup is sanitised with DOMPurify before rendering. The static server refuses path traversal outside `dist/`.
+  Treat backup exports as secrets (they contain keys too).
 - Static hosting (no `server.mjs`, e.g. GitHub Pages, `vite preview`): `/api/health` is absent, so everything
   silently falls back to this browser only — IndexedDB (`everquill`) for cards and chats, localStorage
   (`everquill.settings.v1`) for settings. Settings → Data shows which mode is active ("Project data/ folder" vs
