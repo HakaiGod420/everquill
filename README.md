@@ -489,7 +489,11 @@ cards changes.
   name, age, a one-line headline, bio, interests, "looking for" and a distance chip. Age/tagline/bio/interests are
   derived from the card text the first time (age from "27 years old"/"age: 27" if present, otherwise a stable
   guess), and you can edit any field — or force the app skin — from the card's **i** button → *Edit*; edits are
-  stored on the card as `dating` and only used by Spark. Swipe the card (drag it) or tap ✕ pass / ⭐ super-like /
+  stored on the card as `dating` and only used by Spark. The edit sheet also has **Write profile with AI**: add an
+  optional hint ("make her funnier, mention the dragon") and the active chat connection drafts age, headline, bio,
+  interests and "looking for" straight from the card into the form for you to tweak before saving. Your own bio in
+  Spark → Profile has the same **Write my bio with AI** helper (built from your persona description). Swipe the card
+  (drag it) or tap ✕ pass / ⭐ super-like /
   ♥ like. Like → match celebration ("It's a match!" / "The glass warms" / "Link established").
 - **Multiverse skins.** One mechanic, three flavours picked per card: **Spark** (modern phone app),
   **Looking Glass** (medieval/fantasy — a magic mirror, distances in days' ride and "years apart"), **NovaLink**
